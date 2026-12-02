@@ -44,9 +44,14 @@ public static partial class AcerWmiManager
     /// </summary>
     public static void SaveTrackedFanMode(FanProfile mode, bool onAc)
     {
-        SettingsManager.Save("LastFanMode", mode.ToString());
-        SettingsManager.Save(onAc ? "LastAcFanMode" : "LastDcFanMode", mode.ToString());
-        SettingsManager.Save(FanModeSuspendedKey, 0);
+        using (SettingsManager.BeginBatch())
+        {
+            SettingsManager.Save("LastFanMode", mode.ToString());
+            SettingsManager.Save(onAc ? "LastAcFanMode" : "LastDcFanMode", mode.ToString());
+            SettingsManager.Save(FanSuspendedSourceKey(onAc), 0);
+            bool otherSuspended = SettingsManager.GetInt(FanSuspendedSourceKey(!onAc), 0) == 1;
+            SettingsManager.Save(FanModeSuspendedKey, otherSuspended ? 1 : 0);
+        }
     }
 
     /// <summary>
@@ -67,28 +72,23 @@ public static partial class AcerWmiManager
         LogManager.Info($"Setting fans to {profile} (CPU={cpuSpeed}%, GPU={gpuSpeed}%)", "AcerWmi");
         if (profile == FanProfile.Auto)
         {
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorAuto).ConfigureAwait(false);
-        }
-        else if (profile == FanProfile.Max)
-        {
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorMax).ConfigureAwait(false);
-        }
-        else // Custom (Quiet/Medium or explicit speeds)
-        {
-            int cpu = Math.Clamp(cpuSpeed, 0, 100);
-            int gpu = Math.Clamp(gpuSpeed, 0, 100);
-            if (cpuSpeed < 0 && gpuSpeed < 0)
-            {
-                int unified = Math.Clamp((int)profile, 0, 100);
-                cpu = unified;
-                gpu = unified;
-            }
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorCustom).ConfigureAwait(false);
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 1ul | ((ulong)cpu << 8)).ConfigureAwait(false);
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 2ul | ((ulong)gpu << 8)).ConfigureAwait(false);
-            await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 4ul | ((ulong)gpu << 8)).ConfigureAwait(false);
+            return await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorAuto).ConfigureAwait(false);
         }
 
-        return true;
+        if (profile == FanProfile.Max)
+        {
+            return await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorMax).ConfigureAwait(false);
+        }
+
+        // Custom (Quiet/Medium or explicit speeds): omitted (-1) falls back per fan.
+        int fallback = Math.Clamp((int)profile, 0, 100);
+        int cpu = cpuSpeed < 0 ? fallback : Math.Clamp(cpuSpeed, 0, 100);
+        int gpu = gpuSpeed < 0 ? fallback : Math.Clamp(gpuSpeed, 0, 100);
+
+        bool ok = await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanBehavior", FanBehaviorCustom).ConfigureAwait(false);
+        ok &= await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 1ul | ((ulong)cpu << 8)).ConfigureAwait(false);
+        ok &= await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 2ul | ((ulong)gpu << 8)).ConfigureAwait(false);
+        ok &= await InvokeWmiAsync("AcerGamingFunction", "SetGamingFanSpeed", 4ul | ((ulong)gpu << 8)).ConfigureAwait(false);
+        return ok;
     }
 }

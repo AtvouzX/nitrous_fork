@@ -263,8 +263,8 @@ public static partial class AcerWmiManager
         await Task.Run(() => InvokeWmiBufferSync(className, methodName, gmInput)).ConfigureAwait(false);
     }
 
-    private static async Task InvokeWmiAsync(string className, string methodName, ulong gmInput)
+    private static Task<bool> InvokeWmiAsync(string className, string methodName, ulong gmInput)
     {
-        await Task.Run(() => InvokeWmiSync(className, methodName, gmInput)).ConfigureAwait(false);
+        return Task.Run(() => InvokeWmiSync(className, methodName, gmInput));
     }
 }

@@ -18,6 +18,8 @@ public class AcerPowerProfileTests : IDisposable
     private readonly string _origAcFanMode;
     private readonly string _origDcFanMode;
     private readonly int _origFanSuspended;
+    private readonly int _origFanSuspendedAc;
+    private readonly int _origFanSuspendedDc;
 
     public AcerPowerProfileTests()
     {
@@ -29,6 +31,8 @@ public class AcerPowerProfileTests : IDisposable
         _origAcFanMode = SettingsManager.GetString("LastAcFanMode", "Auto");
         _origDcFanMode = SettingsManager.GetString("LastDcFanMode", "Auto");
         _origFanSuspended = SettingsManager.Get("FanModeSuspended", 0);
+        _origFanSuspendedAc = SettingsManager.Get("FanModeSuspendedAc", 0);
+        _origFanSuspendedDc = SettingsManager.Get("FanModeSuspendedDc", 0);
     }
 
     public void Dispose()
@@ -45,6 +49,8 @@ public class AcerPowerProfileTests : IDisposable
         SettingsManager.Save("LastAcFanMode", _origAcFanMode);
         SettingsManager.Save("LastDcFanMode", _origDcFanMode);
         SettingsManager.Save("FanModeSuspended", _origFanSuspended);
+        SettingsManager.Save("FanModeSuspendedAc", _origFanSuspendedAc);
+        SettingsManager.Save("FanModeSuspendedDc", _origFanSuspendedDc);
     }
 
     private static void SetAcPower(bool onAc = true, int percent = 100)
@@ -443,5 +449,86 @@ public class AcerPowerProfileTests : IDisposable
         Assert.True(applied);
         Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanBehavior"
             && c.Input == AcerWmiManager.FanBehaviorMax);
+    }
+
+    [Fact]
+    public async Task SetFansAsync_WithSingleSpeedOmitted_FallsBackPerFanNotZero()
+    {
+        SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+        RecordWmi();
+
+        bool applied = await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpeed: 60);
+
+        Assert.True(applied);
+        Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanSpeed" && c.Input == (1ul | (60ul << 8)));
+        Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanSpeed" && c.Input == (2ul | (50ul << 8)));
+        Assert.DoesNotContain(_wmiCalls, c => c.Method == "SetGamingFanSpeed" && c.Input == (2ul | (0ul << 8)));
+    }
+
+    [Fact]
+    public async Task SetFansAsync_WhenWmiFails_ReturnsFalse()
+    {
+        SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+        AcerWmiManager.SetWmiInvokeForTesting((_, _, _) => false);
+
+        bool applied = await AcerWmiManager.SetFansAsync(FanProfile.Max);
+
+        Assert.False(applied);
+    }
+
+    [Fact]
+    public async Task ApplyPowerProfileAsync_LeavingQuietRestoresStoredQuietFanMode()
+    {
+        SetAcPower();
+        SettingsManager.Save("ExpertMode", 0);
+        AcerWmiManager.SetTurboSupportedForTesting(true);
+        RecordWmi();
+        SettingsManager.Save("LastFanMode", FanProfile.Auto.ToString());
+        SettingsManager.Save("LastAcFanMode", FanProfile.Quiet.ToString());
+        SettingsManager.Save("FanModeSuspendedAc", 1);
+        SettingsManager.Save("FanModeSuspendedDc", 0);
+        SettingsManager.Save("FanModeSuspended", 1);
+
+        await AcerWmiManager.ApplyPowerProfileAsync(PowerProfile.Balanced);
+
+        Assert.Equal(FanProfile.Quiet.ToString(), SettingsManager.GetString("LastFanMode", "Auto"));
+        Assert.Equal(0, SettingsManager.Get("FanModeSuspended", 1));
+        Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanSpeed"
+            && c.Input == (1ul | ((ulong)FanProfile.Quiet << 8)));
+    }
+
+    [Fact]
+    public async Task ApplyPowerProfileAsync_AcSuspensionSurvivesDcBalancedSwitch()
+    {
+        SetAcPower(onAc: true);
+        SettingsManager.Save("ExpertMode", 0);
+        AcerWmiManager.SetTurboSupportedForTesting(true);
+        RecordWmi();
+        SettingsManager.Save("LastFanMode", FanProfile.Medium.ToString());
+        SettingsManager.Save("LastAcFanMode", FanProfile.Medium.ToString());
+        SettingsManager.Save("LastDcFanMode", FanProfile.Auto.ToString());
+        SettingsManager.Save("CustomFanSpeedCpu", 65);
+        SettingsManager.Save("CustomFanSpeedGpu", 70);
+        SettingsManager.Save("FanModeSuspendedAc", 0);
+        SettingsManager.Save("FanModeSuspendedDc", 0);
+        SettingsManager.Save("FanModeSuspended", 0);
+
+        // Suspend AC manual fan mode in Quiet
+        await AcerWmiManager.ApplyPowerProfileAsync(PowerProfile.Quiet);
+        Assert.Equal(1, SettingsManager.Get("FanModeSuspendedAc", 0));
+
+        // Unplug to DC and switch to Balanced: DC stays Auto, AC suspension stays intact
+        SetAcPower(onAc: false);
+        await AcerWmiManager.ApplyPowerProfileAsync(PowerProfile.Balanced);
+        Assert.Equal(1, SettingsManager.Get("FanModeSuspendedAc", 0));
+        Assert.Equal(FanProfile.Auto.ToString(), SettingsManager.GetString("LastFanMode", "Auto"));
+
+        // Reconnect AC on Balanced: AC manual fan mode is restored
+        SetAcPower(onAc: true);
+        await AcerWmiManager.ApplyPowerProfileAsync(PowerProfile.Balanced);
+        Assert.Equal(FanProfile.Medium.ToString(), SettingsManager.GetString("LastFanMode", "Auto"));
+        Assert.Equal(0, SettingsManager.Get("FanModeSuspendedAc", 1));
+        Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanSpeed" && c.Input == (1ul | (65ul << 8)));
+        Assert.Contains(_wmiCalls, c => c.Method == "SetGamingFanSpeed" && c.Input == (2ul | (70ul << 8)));
     }
 }

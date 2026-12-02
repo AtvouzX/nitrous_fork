@@ -338,6 +338,7 @@ public static partial class AcerWmiManager
             {
                 LogManager.Info($"{profile} runs the firmware fan table; fan mode reset to Auto", "AcerWmi");
                 SettingsManager.Save("LastFanMode", FanProfile.Auto.ToString());
+                SettingsManager.Save(FanSuspendedSourceKey(onAc), 1);
                 SettingsManager.Save(FanModeSuspendedKey, 1);
             }
         }
@@ -349,6 +350,7 @@ public static partial class AcerWmiManager
             {
                 SettingsManager.Save("CustomFanSpeedCpu", cpu);
                 SettingsManager.Save("CustomFanSpeedGpu", gpu);
+                SaveTrackedFanMode(FanProfile.Medium, onAc);
             }
         }
         else
@@ -360,6 +362,9 @@ public static partial class AcerWmiManager
     /// <summary>Settings flag: a locked power mode suspended the user's manual fan mode.</summary>
     internal const string FanModeSuspendedKey = "FanModeSuspended";
 
+    internal static string FanSuspendedSourceKey(bool onAc) =>
+        onAc ? "FanModeSuspendedAc" : "FanModeSuspendedDc";
+
     /// <summary>
     /// Re-applies the manual fan mode remembered for the current power source. Entering
     /// Quiet/Turbo/Eco drops the tracked mode to Auto and arms this, so the user's own
@@ -367,7 +372,11 @@ public static partial class AcerWmiManager
     /// </summary>
     internal static async Task RestoreStoredFanModeAsync(bool onAc)
     {
-        if (SettingsManager.GetInt(FanModeSuspendedKey, 0) != 1) return;
+        string sourceKey = FanSuspendedSourceKey(onAc);
+        bool otherSuspendedBefore = SettingsManager.GetInt(FanSuspendedSourceKey(!onAc), 0) == 1;
+        bool isSuspended = SettingsManager.GetInt(sourceKey, 0) == 1 ||
+                           (!otherSuspendedBefore && SettingsManager.GetInt(FanModeSuspendedKey, 0) == 1);
+        if (!isSuspended) return;
         if (SettingsManager.GetString("LastFanMode", "Auto") != FanProfile.Auto.ToString()) return;
         if (!IsFanControlAllowed()) return;
 
@@ -376,22 +385,29 @@ public static partial class AcerWmiManager
             ? mode
             : FanProfile.Auto;
 
-        if (stored is not (FanProfile.Medium or FanProfile.Max))
+        if (stored is not (FanProfile.Medium or FanProfile.Max or FanProfile.Quiet))
         {
-            SettingsManager.Save(FanModeSuspendedKey, 0);
+            SettingsManager.Save(sourceKey, 0);
+            bool otherSuspended = SettingsManager.GetInt(FanSuspendedSourceKey(!onAc), 0) == 1;
+            SettingsManager.Save(FanModeSuspendedKey, otherSuspended ? 1 : 0);
             return;
         }
 
-        bool applied = stored == FanProfile.Max
-            ? await SetFansAsync(FanProfile.Max).ConfigureAwait(false)
-            : await SetFansAsync(
+        bool applied = stored switch
+        {
+            FanProfile.Max => await SetFansAsync(FanProfile.Max).ConfigureAwait(false),
+            FanProfile.Quiet => await SetFansAsync(FanProfile.Quiet).ConfigureAwait(false),
+            _ => await SetFansAsync(
                 FanProfile.Medium,
                 SettingsManager.Get("CustomFanSpeedCpu", 50),
-                SettingsManager.Get("CustomFanSpeedGpu", 50)).ConfigureAwait(false);
+                SettingsManager.Get("CustomFanSpeedGpu", 50)).ConfigureAwait(false)
+        };
 
         if (!applied) return;
 
-        SettingsManager.Save(FanModeSuspendedKey, 0);
+        SettingsManager.Save(sourceKey, 0);
+        bool otherStillSuspended = SettingsManager.GetInt(FanSuspendedSourceKey(!onAc), 0) == 1;
+        SettingsManager.Save(FanModeSuspendedKey, otherStillSuspended ? 1 : 0);
         SettingsManager.Save("LastFanMode", stored.ToString());
         LogManager.Info($"Restored stored fan mode {stored} after leaving a firmware-owned power mode", "AcerWmi");
     }
