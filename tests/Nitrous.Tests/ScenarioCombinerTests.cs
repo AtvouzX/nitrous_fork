@@ -113,4 +113,19 @@ public class ScenarioCombinerTests
         Assert.Equal(PowerProfile.Performance, merged.AcMode);
         Assert.Equal(FanProfile.Quiet, merged.FanMode);
     }
+
+    [Fact]
+    public void Combine_CurvePresetWithAutoFanMode_RanksAboveQuiet()
+    {
+        var a = Profile("QuietFan", PowerProfile.Balanced, PowerProfile.Balanced);
+        a.FanMode = FanProfile.Quiet;
+
+        var b = Profile("CurveFan", PowerProfile.Balanced, PowerProfile.Balanced);
+        b.FanMode = FanProfile.Auto;
+        b.FanCurvePreset = "Gaming";
+
+        var merged = ScenarioCombiner.Combine([a, b]);
+
+        Assert.Equal("Gaming", merged.FanCurvePreset);
+    }
 }

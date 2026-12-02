@@ -148,7 +148,8 @@ public static class ScenarioResolver
         IReadOnlyList<ScenarioProfile> profiles,
         string? activeId,
         string? selectedId,
-        string? appSyncActiveId)
+        string? appSyncActiveId,
+        bool isCombined = false)
     {
         string fallback = FindProfile(profiles, selectedId)?.Id
                           ?? (profiles.Count > 0 ? profiles[0].Id : string.Empty);
@@ -159,8 +160,11 @@ public static class ScenarioResolver
             return new ScenarioResolution(current, ScenarioSwitchReason.Keep);
         }
 
-        return fallback == current
-            ? new ScenarioResolution(current, ScenarioSwitchReason.Keep)
-            : new ScenarioResolution(fallback, ScenarioSwitchReason.Revert);
+        if (!isCombined && fallback == current)
+        {
+            return new ScenarioResolution(current, ScenarioSwitchReason.Keep);
+        }
+
+        return new ScenarioResolution(fallback, ScenarioSwitchReason.Revert);
     }
 }

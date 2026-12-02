@@ -23,13 +23,21 @@ public static class ScenarioCombiner
         _ => 0, // Eco and anything else
     };
 
-    private static int FanRank(ScenarioProfile p) => p.FanMode switch
+    private static int FanRank(ScenarioProfile p)
     {
-        FanProfile.Max => 100,
-        FanProfile.Medium => Math.Max(p.CustomFanSpeedCpu, p.CustomFanSpeedGpu),
-        FanProfile.Quiet => 25,
-        _ => 0, // Auto
-    };
+        if (!string.Equals(p.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return Math.Max(50, Math.Max(p.CustomFanSpeedCpu, p.CustomFanSpeedGpu));
+        }
+
+        return p.FanMode switch
+        {
+            FanProfile.Max => 100,
+            FanProfile.Medium => Math.Max(p.CustomFanSpeedCpu, p.CustomFanSpeedGpu),
+            FanProfile.Quiet => 25,
+            _ => 0, // Auto
+        };
+    }
 
     public static ScenarioProfile Combine(IReadOnlyList<ScenarioProfile> sources)
     {

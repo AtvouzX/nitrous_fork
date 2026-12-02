@@ -163,4 +163,12 @@ public class ScenarioResolverTests
         var r = ScenarioResolver.ResolveForeground(Profiles, activeId: "ghost", selectedId: "home", exeFileName: "browser.exe", masterEnabled: true);
         Assert.Equal("home", r.TargetActiveId);
     }
+
+    [Fact]
+    public void ResolveAppExit_CombinedProfileMatchingSelected_StillReverts()
+    {
+        var r = ScenarioResolver.ResolveAppExit(Profiles, activeId: "home", selectedId: "home", appSyncActiveId: "home", isCombined: true);
+        Assert.Equal(ScenarioSwitchReason.Revert, r.Reason);
+        Assert.Equal("home", r.TargetActiveId);
+    }
 }
