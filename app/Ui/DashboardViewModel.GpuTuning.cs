@@ -114,6 +114,7 @@ public partial class DashboardViewModel
     private bool _useVendorGpuDefaults;
     private int _vendorDefaultsSeq;
     private bool _isApplyingGpuClocks;
+    private bool _isResettingGpuClocks;
     private CancellationTokenSource? _applyBtnResetCts;
 
     public bool UseVendorGpuDefaults
@@ -122,6 +123,7 @@ public partial class DashboardViewModel
         set
         {
             if (!SetProperty(ref _useVendorGpuDefaults, value)) return;
+            _userMutatedPowerOrGpu = true;
             int seq = Interlocked.Increment(ref _vendorDefaultsSeq);
             _ = ApplyVendorGpuDefaultsAsync(value, seq);
         }
@@ -176,6 +178,7 @@ public partial class DashboardViewModel
         {
             if (_isApplyingGpuClocks) return;
             _isApplyingGpuClocks = true;
+            bool scheduleBtnReset = false;
             try
             {
                 _userMutatedPowerOrGpu = true;
@@ -191,7 +194,7 @@ public partial class DashboardViewModel
 
                     ApplyBtnText = "INVALID";
                     ApplyBtnColor = "#E5484D";
-                    await ResetApplyButtonAfterDelayAsync();
+                    scheduleBtnReset = true;
                     return;
                 }
 
@@ -212,7 +215,7 @@ public partial class DashboardViewModel
 
                     ApplyBtnText = "SAVED";
                     ApplyBtnColor = "#E85D2A";
-                    await ResetApplyButtonAfterDelayAsync();
+                    scheduleBtnReset = true;
                     return;
                 }
 
@@ -227,7 +230,7 @@ public partial class DashboardViewModel
 
                     ApplyBtnText = "SAVED";
                     ApplyBtnColor = "#E85D2A";
-                    await ResetApplyButtonAfterDelayAsync();
+                    scheduleBtnReset = true;
                     return;
                 }
 
@@ -241,7 +244,7 @@ public partial class DashboardViewModel
 
                     ApplyBtnText = "UNAVAILABLE";
                     ApplyBtnColor = "#E5484D";
-                    await ResetApplyButtonAfterDelayAsync();
+                    scheduleBtnReset = true;
                     return;
                 }
 
@@ -269,7 +272,7 @@ public partial class DashboardViewModel
                     ApplyBtnColor = "#E5484D";
                 }
 
-                await ResetApplyButtonAfterDelayAsync();
+                scheduleBtnReset = true;
             }
             catch (Exception ex)
             {
@@ -281,16 +284,22 @@ public partial class DashboardViewModel
 
                 ApplyBtnText = "ERROR";
                 ApplyBtnColor = "#E5484D";
-                await ResetApplyButtonAfterDelayAsync();
+                scheduleBtnReset = true;
             }
             finally
             {
                 _isApplyingGpuClocks = false;
+                if (scheduleBtnReset)
+                {
+                    _ = ResetApplyButtonAfterDelayAsync();
+                }
             }
         });
 
         ResetGpuClocksCommand = new RelayCommand(async _ =>
         {
+            if (_isResettingGpuClocks) return;
+            _isResettingGpuClocks = true;
             try
             {
                 _userMutatedPowerOrGpu = true;
@@ -325,6 +334,10 @@ public partial class DashboardViewModel
             catch (Exception ex)
             {
                 LogManager.Warn($"Failed to reset GPU clocks: {ex.Message}", "DashboardVM");
+            }
+            finally
+            {
+                _isResettingGpuClocks = false;
             }
         });
     }

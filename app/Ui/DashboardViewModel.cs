@@ -20,7 +20,14 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     internal PerformanceCounter? CpuUsageCounter => _cpuUsageCounter;
     internal void SetCpuUsageCounterForTesting(PerformanceCounter? counter) => _cpuUsageCounter = counter;
 
-    public bool IsPollingActive => _pollingCts != null && !_pollingCts.IsCancellationRequested;
+    public bool IsPollingActive
+    {
+        get
+        {
+            var cts = _pollingCts;
+            return cts != null && !cts.IsCancellationRequested;
+        }
+    }
 
     private bool _chargeLimit;
 
@@ -287,7 +294,10 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         if (oldCts != null)
         {
             try { oldCts.Cancel(); }
-            catch (ObjectDisposedException) { }
+            catch (ObjectDisposedException ex)
+            {
+                LogManager.Debug($"Polling CTS already disposed on PausePolling: {ex.Message}", "DashboardVM");
+            }
             oldCts.Dispose();
         }
     }

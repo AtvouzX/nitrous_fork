@@ -421,17 +421,20 @@ public partial class DashboardViewModel
         string deletedId = _selectedScenario.Id;
         bool wasActive = deletedId == ScenarioStore.GetActiveId();
 
-        _scenarioProfiles.Remove(_selectedScenario);
-        SaveScenarios();
-
-        SelectedScenario = _scenarioProfiles.Count > 0 ? _scenarioProfiles[0] : null;
-        if (wasActive && SelectedScenario != null)
+        using (SettingsManager.BeginBatch())
         {
-            ScenarioStore.SetSelectedId(SelectedScenario.Id);
-            ScenarioStore.SetActiveId(SelectedScenario.Id);
-            if (ScenarioStore.IsEnabled) ScenarioStore.RequestApply();
-            _activeScenarioId = SelectedScenario.Id;
-            OnPropertyChanged(nameof(IsSelectedScenarioActive));
+            _scenarioProfiles.Remove(_selectedScenario);
+            SaveScenarios();
+
+            SelectedScenario = _scenarioProfiles.Count > 0 ? _scenarioProfiles[0] : null;
+            if (wasActive && SelectedScenario != null)
+            {
+                ScenarioStore.SetSelectedId(SelectedScenario.Id);
+                ScenarioStore.SetActiveId(SelectedScenario.Id);
+                if (ScenarioStore.IsEnabled) ScenarioStore.RequestApply();
+                _activeScenarioId = SelectedScenario.Id;
+                OnPropertyChanged(nameof(IsSelectedScenarioActive));
+            }
         }
         _lastScenarioPayload = CurrentScenarioPayload();
     }
@@ -439,21 +442,25 @@ public partial class DashboardViewModel
     private void ApplyScenario()
     {
         if (_selectedScenario == null) return;
-        SaveScenarios();
-        var target = ScenarioResolver.FindProfile(_scenarioProfiles, _selectedScenario.Id) ?? _selectedScenario;
-        SelectedScenario = target;
-
-        ScenarioStore.SetSelectedId(target.Id);
-        ScenarioStore.SetActiveId(target.Id);
-        _activeScenarioId = target.Id;
-        if (!_scenarioEnabled)
+        ScenarioProfile target;
+        using (SettingsManager.BeginBatch())
         {
-            _scenarioEnabled = true;
-            OnPropertyChanged(nameof(ScenarioEnabled));
-            ScenarioStore.SetEnabled(true);
+            SaveScenarios();
+            target = ScenarioResolver.FindProfile(_scenarioProfiles, _selectedScenario.Id) ?? _selectedScenario;
+            SelectedScenario = target;
+
+            ScenarioStore.SetSelectedId(target.Id);
+            ScenarioStore.SetActiveId(target.Id);
+            _activeScenarioId = target.Id;
+            if (!_scenarioEnabled)
+            {
+                _scenarioEnabled = true;
+                OnPropertyChanged(nameof(ScenarioEnabled));
+                ScenarioStore.SetEnabled(true);
+            }
+            _lastScenarioPayload = CurrentScenarioPayload();
+            ScenarioStore.RequestApply();
         }
-        _lastScenarioPayload = CurrentScenarioPayload();
-        ScenarioStore.RequestApply();
         OnPropertyChanged(nameof(IsSelectedScenarioActive));
         LogManager.Info($"Scenario selected for apply: {target.Name}", "ScenarioVM");
     }

@@ -192,7 +192,14 @@ public partial class TrayApplication : ApplicationContext
             if (string.Equals(exeFileName, _lastForegroundExe, StringComparison.OrdinalIgnoreCase)) return;
 
             _pendingForegroundExe = exeFileName;
-            _scenarioDebounceTimer?.Change(750, Timeout.Infinite);
+            try
+            {
+                _scenarioDebounceTimer?.Change(750, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException ex)
+            {
+                LogManager.Debug($"Scenario debounce timer disposed during shutdown: {ex.Message}", "AppSync");
+            }
         }
     }
 
@@ -263,18 +270,30 @@ public partial class TrayApplication : ApplicationContext
     private async Task RecomputeSyncContributorsAsync()
     {
         if (Volatile.Read(ref _cleanedUp) != 0) return;
-        await _scenarioApplyGate.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
+            await _scenarioApplyGate.WaitAsync(_engineCts.Token).ConfigureAwait(false);
+            acquired = true;
             if (Volatile.Read(ref _cleanedUp) != 0) return;
             await RecomputeSyncContributorsCoreAsync().ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException ex)
+        {
+            LogManager.Debug($"App Sync recompute aborted after dispose: {ex.Message}", "AppSync");
+        }
         finally
         {
-            if (Volatile.Read(ref _cleanedUp) == 0)
+            if (acquired)
             {
                 try { _scenarioApplyGate.Release(); }
-                catch (ObjectDisposedException) { }
+                catch (ObjectDisposedException ex)
+                {
+                    LogManager.Debug($"App Sync gate already disposed on release: {ex.Message}", "AppSync");
+                }
             }
         }
     }
@@ -408,7 +427,10 @@ public partial class TrayApplication : ApplicationContext
         lock (_syncStateLock)
         {
             try { _appExitTimer?.Change(1000, Timeout.Infinite); }
-            catch (ObjectDisposedException) { }
+            catch (ObjectDisposedException ex)
+            {
+                LogManager.Debug($"App Sync exit timer disposed: {ex.Message}", "AppSync");
+            }
         }
     }
 
@@ -538,18 +560,30 @@ public partial class TrayApplication : ApplicationContext
     internal async Task ApplyScenarioAsync(string? targetId, string reason)
     {
         if (Volatile.Read(ref _cleanedUp) != 0) return;
-        await _scenarioApplyGate.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
+            await _scenarioApplyGate.WaitAsync(_engineCts.Token).ConfigureAwait(false);
+            acquired = true;
             if (Volatile.Read(ref _cleanedUp) != 0) return;
             await ApplyScenarioCoreAsync(targetId, reason).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException ex)
+        {
+            LogManager.Debug($"Scenario apply aborted after dispose: {ex.Message}", "Scenario");
+        }
         finally
         {
-            if (Volatile.Read(ref _cleanedUp) == 0)
+            if (acquired)
             {
                 try { _scenarioApplyGate.Release(); }
-                catch (ObjectDisposedException) { }
+                catch (ObjectDisposedException ex)
+                {
+                    LogManager.Debug($"Scenario apply gate already disposed on release: {ex.Message}", "Scenario");
+                }
             }
         }
     }

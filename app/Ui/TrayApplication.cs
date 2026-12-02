@@ -99,6 +99,7 @@ public partial class TrayApplication : ApplicationContext
         {
             LogManager.Info("TrayApplication initializing background engine...", "Tray");
             SystemEvents.PowerModeChanged += OnPowerStateChanged;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             SystemEvents.SessionEnding += OnSessionEnding;
 
             try
@@ -156,15 +157,17 @@ public partial class TrayApplication : ApplicationContext
                     await Task.Delay(6000, token);
                     if (token.IsCancellationRequested || Volatile.Read(ref _cleanedUp) != 0) return;
 
+                    bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
                     if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
                     {
+                        _wasOnAcPower = isOnline;
                         await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "Boot");
+                        ApplyNonScenarioPowerEffects(isOnline);
                     }
                     else
                     {
                         ApplyPowerSettings(true);
 
-                        bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
                         if (ShouldApplyBootOc(isOnline))
                         {
                             var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
@@ -179,8 +182,9 @@ public partial class TrayApplication : ApplicationContext
                 catch (OperationCanceledException)
                 {
                 }
-                catch (ObjectDisposedException)
+                catch (ObjectDisposedException ex)
                 {
+                    LogManager.Debug($"Boot engine disposed during startup: {ex.Message}", "Tray");
                 }
             });
 
@@ -269,17 +273,40 @@ public partial class TrayApplication : ApplicationContext
         }
     }
 
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        DisplayManager.InvalidateRefreshRateCache();
+    }
+
+    private static void ApplyNonScenarioPowerEffects(bool isOnline)
+    {
+        if (SettingsManager.Get("ManageCpuPower", 0) != 1)
+        {
+            _ = CpuPowerManager.RestoreDefaultsAsync(isOnline);
+        }
+
+        var refreshMode = (RefreshProfile)SettingsManager.Get("RefreshMode", (int)RefreshProfile.Auto);
+        DisplayManager.ApplyRefreshProfile(refreshMode, isOnline);
+    }
+
     private async void OnPowerStateChanged(object sender, PowerModeChangedEventArgs e)
     {
-        if (e.Mode == PowerModes.StatusChange)
+        if (e.Mode != PowerModes.StatusChange) return;
+
+        try
         {
             int eventId = Interlocked.Increment(ref _powerEventId);
-            await Task.Delay(3500);
+            await Task.Delay(3500, _engineCts.Token);
             if (eventId != Volatile.Read(ref _powerEventId) || Volatile.Read(ref _cleanedUp) != 0) return;
 
             if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
             {
+                bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
+                if (_wasOnAcPower.HasValue && _wasOnAcPower.Value == isOnline) return;
+                _wasOnAcPower = isOnline;
+
                 await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "PowerChange");
+                ApplyNonScenarioPowerEffects(isOnline);
             }
             else
             {
@@ -287,7 +314,19 @@ public partial class TrayApplication : ApplicationContext
             }
 
             // Defer aggressive working set trimming until after OSD display & fade animations finish
-            _ = Task.Delay(4000).ContinueWith(_ => MemoryHelper.TrimWorkingSet(), TaskScheduler.Default);
+            _ = Task.Delay(4000, _engineCts.Token)
+                .ContinueWith(_ => MemoryHelper.TrimWorkingSet(), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException ex)
+        {
+            LogManager.Debug($"Power state transition skipped after dispose: {ex.Message}", "Tray");
+        }
+        catch (Exception ex)
+        {
+            LogManager.Warn($"OnPowerStateChanged failed: {ex.Message}", "Tray");
         }
     }
 
@@ -556,25 +595,26 @@ public partial class TrayApplication : ApplicationContext
         TriggerExitFanReset();
 
         // 1. Cancel background loops and unhook events
+        SystemEvents.SessionSwitch -= OnScenarioSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerStateChanged;
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.SessionEnding -= OnSessionEnding;
         _settingsSyncReg?.Unregister(null);
         _settingsSyncEvent?.Dispose();
         _backlightHotkeyWatcher?.Dispose();
         _backlightHotkeyWatcher = null;
         _foregroundWatcher?.Dispose();
         _foregroundWatcher = null;
-        _scenarioDebounceTimer?.Dispose();
-        _scenarioDebounceTimer = null;
         ClearSyncState();
         lock (_syncStateLock)
         {
+            _scenarioDebounceTimer?.Dispose();
+            _scenarioDebounceTimer = null;
             _appExitTimer?.Dispose();
             _appExitTimer = null;
         }
-        SystemEvents.SessionSwitch -= OnScenarioSessionSwitch;
         _engineCts.Cancel();
         _nitroHook?.Dispose();
-        SystemEvents.PowerModeChanged -= OnPowerStateChanged;
-        SystemEvents.SessionEnding -= OnSessionEnding;
 
         // 2. Hide and dispose tray icon to prevent ghost icons
         trayIcon.Visible = false;

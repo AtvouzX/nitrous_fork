@@ -62,8 +62,14 @@ public partial class DashboardPageView : UserControl
     private void SetLcdOverdriveToggle(bool on)
     {
         _lcdOverdriveLoading = true;
-        TogLcdOverdrive.IsChecked = on;
-        _lcdOverdriveLoading = false;
+        try
+        {
+            TogLcdOverdrive.IsChecked = on;
+        }
+        finally
+        {
+            _lcdOverdriveLoading = false;
+        }
     }
 
     private async void LcdOverdrive_Toggled(object sender, RoutedEventArgs e)

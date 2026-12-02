@@ -67,7 +67,7 @@ public partial class DashboardViewModel
 
                     NvidiaGpuManager.GpuTelemetry? smi = null;
 
-                    if (newWasAwake)
+                    if (newWasAwake && gpuIsAwake)
                     {
                         try
                         {

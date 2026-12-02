@@ -26,8 +26,15 @@ public partial class SettingsPageView : UserControl
 
     private void InitializeExpertMode()
     {
-        TogExpertMode.IsChecked = SettingsManager.Get("ExpertMode", 0) == 1;
-        _expertModeLoading = false;
+        _expertModeLoading = true;
+        try
+        {
+            TogExpertMode.IsChecked = SettingsManager.Get("ExpertMode", 0) == 1;
+        }
+        finally
+        {
+            _expertModeLoading = false;
+        }
     }
 
     private void ExpertMode_Toggled(object sender, RoutedEventArgs e)

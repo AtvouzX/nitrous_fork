@@ -15,7 +15,7 @@ public partial class NitrousDashboard : Window
     private readonly System.Threading.CancellationTokenSource _windowCts = new();
     private long _lastActivationTick = Environment.TickCount64;
     private bool IsCompanionDialogOpen =>
-        (_activeScenarioWindow?.IsLoaded == true) || (_activeCurveWindow?.IsLoaded == true);
+        (_activeScenarioWindow != null) || (_activeCurveWindow != null);
 
     public System.Windows.Controls.RadioButton BtnPowerEco => DashPage.BtnPowerEco;
     public System.Windows.Controls.RadioButton BtnPowerQuiet => DashPage.BtnPowerQuiet;
@@ -113,11 +113,19 @@ public partial class NitrousDashboard : Window
                 await System.Threading.Tasks.Task.Delay(1500, _windowCts.Token);
                 if (!_windowCts.IsCancellationRequested)
                 {
-                    Dispatcher.Invoke(RefreshDashboardState);
+                    await Dispatcher.InvokeAsync(RefreshDashboardState);
                 }
             }
             catch (OperationCanceledException)
             {
+            }
+            catch (ObjectDisposedException ex)
+            {
+                LogManager.Debug($"Power state dashboard refresh skipped after dispose: {ex.Message}", "UI");
+            }
+            catch (Exception ex)
+            {
+                LogManager.Debug($"Power state dashboard refresh failed: {ex.Message}", "UI");
             }
         }
     }
@@ -499,10 +507,10 @@ public partial class NitrousDashboard : Window
     {
         base.OnClosed(e);
         LogManager.Info("Dashboard window closed; disposing resources.", "UI");
-        _windowCts.Cancel();
-        _windowCts.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerStateChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _windowCts.Cancel();
+        _windowCts.Dispose();
         SettingsManager.Save("IsPinned", this.Topmost);
         if (DataContext is DashboardViewModel viewModel) viewModel.PropertyChanged -= OnDashboardViewModelPropertyChanged;
         (DataContext as IDisposable)?.Dispose();
@@ -525,7 +533,15 @@ public partial class NitrousDashboard : Window
         };
         PositionCompanionWindow(_activeScenarioWindow);
         _activeScenarioWindow.Closed += (_, _) => _activeScenarioWindow = null;
-        _activeScenarioWindow.Show();
+        try
+        {
+            _activeScenarioWindow.Show();
+        }
+        catch
+        {
+            _activeScenarioWindow = null;
+            throw;
+        }
     }
 
     /// <summary>
@@ -587,7 +603,15 @@ public partial class NitrousDashboard : Window
 
         // Clear reference when the window closes
         _activeCurveWindow.Closed += (_, _) => _activeCurveWindow = null;
-        _activeCurveWindow.Show();
+        try
+        {
+            _activeCurveWindow.Show();
+        }
+        catch
+        {
+            _activeCurveWindow = null;
+            throw;
+        }
     }
 }
 
