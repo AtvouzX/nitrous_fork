@@ -313,4 +313,45 @@ public class ScenarioDashboardTests : IDisposable
         Assert.Equal(PowerProfile.Balanced, saved.DcMode);
         Assert.Equal(FanProfile.Max, saved.FanMode);
     }
+
+    [Fact]
+    public void ScenarioCurvePresets_ExcludesAutoSentinel()
+    {
+        using var vm = new DashboardViewModel();
+        Assert.DoesNotContain("Auto", vm.ScenarioCurvePresets);
+    }
+
+    [Fact]
+    public void AddLinkedApp_AtCapacity_DoesNotStripOtherProfileLinks()
+    {
+        using var vm = new DashboardViewModel();
+        var first = vm.ScenarioProfiles[0];
+        var second = vm.ScenarioProfiles[1];
+
+        vm.SelectedScenario = vm.ScenarioProfiles[1];
+        Assert.True(vm.AddLinkedApp(@"C:\Games\shared.exe"));
+
+        vm.SelectedScenario = vm.ScenarioProfiles[0];
+        for (int i = 0; i < Nitrous.Helpers.ScenarioProfileCodec.MaxLinkedApps; i++)
+        {
+            Assert.True(vm.AddLinkedApp($@"C:\Apps\app{i}.exe"));
+        }
+
+        Assert.False(vm.AddLinkedApp(@"D:\Other\shared.exe"));
+        Assert.Single(ScenarioStore.LoadProfiles()[1].LinkedApps);
+    }
+
+    [Fact]
+    public void ReloadScenarios_WhenActiveIdChangesInTray_PreservesUnsavedEditorChanges()
+    {
+        using var vm = new DashboardViewModel();
+        vm.SelectedScenario = vm.ScenarioProfiles[0];
+        vm.ScenarioName = "Unsaved Draft";
+
+        ScenarioStore.SetActiveId(vm.ScenarioProfiles[1].Id);
+        vm.ReloadScenarios();
+
+        Assert.Equal("Unsaved Draft", vm.ScenarioName);
+        Assert.Equal(vm.ScenarioProfiles[1].Id, ScenarioStore.GetActiveId());
+    }
 }

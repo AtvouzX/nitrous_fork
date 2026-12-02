@@ -28,6 +28,8 @@ public partial class DashboardViewModel
     private bool _scenarioEnabled;
     private string _activeScenarioId = string.Empty;
     private string? _lastScenarioPayload;
+    private string? _lastProfilesJson;
+    private bool _hasUnsavedScenarioEdits;
 
     public ObservableCollection<ScenarioProfile> ScenarioProfiles => _scenarioProfiles;
 
@@ -45,7 +47,7 @@ public partial class DashboardViewModel
         [KeyboardEffect.Static, KeyboardEffect.Breathing, KeyboardEffect.Neon, KeyboardEffect.Wave,
          KeyboardEffect.Shifting, KeyboardEffect.Zoom, KeyboardEffect.Meteor, KeyboardEffect.Twinkling];
 
-    public ObservableCollection<string> ScenarioCurvePresets { get; } = ["Auto"];
+    public ObservableCollection<string> ScenarioCurvePresets { get; } = ["Balanced"];
     public ObservableCollection<ScenarioAppItem> ScenarioLinkedApps { get; } = [];
 
     public IReadOnlyList<string> ScenarioFanControlKinds { get; } = ["Auto", "Quiet", "Max", "Fixed Speed", "Curve"];
@@ -90,7 +92,9 @@ public partial class DashboardViewModel
                     _selectedScenario.FanMode = FanProfile.Medium;
                     if (_selectedScenario.FanCurvePreset == "Auto")
                     {
-                        _selectedScenario.FanCurvePreset = ScenarioCurvePresets.Count > 2 ? ScenarioCurvePresets[2] : "Balanced";
+                        _selectedScenario.FanCurvePreset = ScenarioCurvePresets.Contains("Balanced")
+                            ? "Balanced"
+                            : ScenarioCurvePresets.Count > 0 ? ScenarioCurvePresets[0] : "Balanced";
                     }
                     break;
                 default:
@@ -98,6 +102,7 @@ public partial class DashboardViewModel
                     _selectedScenario.FanCurvePreset = "Auto";
                     break;
             }
+            _hasUnsavedScenarioEdits = true;
             NotifyFanControlChanged();
         }
     }
@@ -189,7 +194,7 @@ public partial class DashboardViewModel
     public string ScenarioName
     {
         get => _selectedScenario?.Name ?? string.Empty;
-        set { if (_selectedScenario != null) _selectedScenario.Name = value; }
+        set { if (_selectedScenario != null) { _selectedScenario.Name = value; _hasUnsavedScenarioEdits = true; } }
     }
 
     public PowerProfile ScenarioAcMode
@@ -200,6 +205,7 @@ public partial class DashboardViewModel
             if (_selectedScenario != null)
             {
                 _selectedScenario.AcMode = value == PowerProfile.Eco ? PowerProfile.Balanced : value;
+                _hasUnsavedScenarioEdits = true;
             }
         }
     }
@@ -207,13 +213,13 @@ public partial class DashboardViewModel
     public PowerProfile ScenarioDcMode
     {
         get => _selectedScenario?.DcMode ?? PowerProfile.Balanced;
-        set { if (_selectedScenario != null) _selectedScenario.DcMode = value; }
+        set { if (_selectedScenario != null) { _selectedScenario.DcMode = value; _hasUnsavedScenarioEdits = true; } }
     }
 
     public FanProfile ScenarioFanMode
     {
         get => _selectedScenario?.FanMode ?? FanProfile.Auto;
-        set { if (_selectedScenario != null) { _selectedScenario.FanMode = value; NotifyFanControlChanged(); } }
+        set { if (_selectedScenario != null) { _selectedScenario.FanMode = value; _hasUnsavedScenarioEdits = true; NotifyFanControlChanged(); } }
     }
 
     public int ScenarioFanSpeedCpu
@@ -223,6 +229,7 @@ public partial class DashboardViewModel
         {
             if (_selectedScenario == null) return;
             _selectedScenario.CustomFanSpeedCpu = Math.Clamp(value, 0, 100);
+            _hasUnsavedScenarioEdits = true;
             OnPropertyChanged(nameof(ScenarioFanSpeedCpu));
         }
     }
@@ -234,6 +241,7 @@ public partial class DashboardViewModel
         {
             if (_selectedScenario == null) return;
             _selectedScenario.CustomFanSpeedGpu = Math.Clamp(value, 0, 100);
+            _hasUnsavedScenarioEdits = true;
             OnPropertyChanged(nameof(ScenarioFanSpeedGpu));
         }
     }
@@ -241,25 +249,37 @@ public partial class DashboardViewModel
     public string ScenarioCurvePreset
     {
         get => _selectedScenario?.FanCurvePreset ?? "Auto";
-        set { if (_selectedScenario != null) { _selectedScenario.FanCurvePreset = value; NotifyFanControlChanged(); } }
+        set
+        {
+            if (_selectedScenario != null)
+            {
+                _selectedScenario.FanCurvePreset = value;
+                if (!string.Equals(value, "Auto", StringComparison.OrdinalIgnoreCase))
+                {
+                    _selectedScenario.FanMode = FanProfile.Medium;
+                }
+                _hasUnsavedScenarioEdits = true;
+                NotifyFanControlChanged();
+            }
+        }
     }
 
     public bool ScenarioBacklightTimeout
     {
         get => _selectedScenario?.BacklightTimeout ?? true;
-        set { if (_selectedScenario != null) _selectedScenario.BacklightTimeout = value; }
+        set { if (_selectedScenario != null) { _selectedScenario.BacklightTimeout = value; _hasUnsavedScenarioEdits = true; } }
     }
 
     public KeyboardEffect ScenarioLightingEffect
     {
         get => _selectedScenario?.LightingEffect ?? KeyboardEffect.Static;
-        set { if (_selectedScenario != null) _selectedScenario.LightingEffect = value; }
+        set { if (_selectedScenario != null) { _selectedScenario.LightingEffect = value; _hasUnsavedScenarioEdits = true; } }
     }
 
     public bool ScenarioAppSyncEnabled
     {
         get => _selectedScenario?.AppSyncEnabled ?? true;
-        set { if (_selectedScenario != null) _selectedScenario.AppSyncEnabled = value; }
+        set { if (_selectedScenario != null) { _selectedScenario.AppSyncEnabled = value; _hasUnsavedScenarioEdits = true; } }
     }
 
     public string ScenarioZoneColor1
@@ -296,6 +316,7 @@ public partial class DashboardViewModel
         if (_selectedScenario == null) return;
         while (_selectedScenario.ZoneColors.Count <= index) _selectedScenario.ZoneColors.Add("#FFFFFF");
         _selectedScenario.ZoneColors[index] = value;
+        _hasUnsavedScenarioEdits = true;
     }
 
     // ---- Actions ----
@@ -313,7 +334,23 @@ public partial class DashboardViewModel
         // profile object currently being edited.
         string payload = CurrentScenarioPayload();
         if (payload == _lastScenarioPayload && _scenarioProfiles.Count > 0) return;
+
+        string profilesJson = SettingsManager.GetString(ScenarioStore.ProfilesKey, string.Empty);
+        if (_hasUnsavedScenarioEdits && _scenarioProfiles.Count > 0 && profilesJson == _lastProfilesJson)
+        {
+            // App Sync or master toggle changed in Tray without altering profile definitions;
+            // keep the user's in-progress editor buffer intact.
+            _lastScenarioPayload = payload;
+            _scenarioEnabled = ScenarioStore.IsEnabled;
+            OnPropertyChanged(nameof(ScenarioEnabled));
+            _activeScenarioId = ScenarioStore.GetActiveId();
+            OnPropertyChanged(nameof(IsSelectedScenarioActive));
+            return;
+        }
+
         _lastScenarioPayload = payload;
+        _lastProfilesJson = profilesJson;
+        _hasUnsavedScenarioEdits = false;
 
         string? keepId = _selectedScenario?.Id;
         var profiles = ScenarioStore.SeedIfAbsent();
@@ -331,6 +368,7 @@ public partial class DashboardViewModel
                            ?? (_scenarioProfiles.Count > 0 ? _scenarioProfiles[0] : null);
         OnPropertyChanged(nameof(IsScenarioLimitReached));
         _lastScenarioPayload = CurrentScenarioPayload(); // seeding may have written keys
+        _lastProfilesJson = SettingsManager.GetString(ScenarioStore.ProfilesKey, string.Empty);
     }
 
     private static string CurrentScenarioPayload() =>
@@ -343,7 +381,9 @@ public partial class DashboardViewModel
     {
         string? keepId = _selectedScenario?.Id;
         var saved = ScenarioStore.SaveProfiles(_scenarioProfiles);
+        _hasUnsavedScenarioEdits = false;
         _lastScenarioPayload = CurrentScenarioPayload();
+        _lastProfilesJson = SettingsManager.GetString(ScenarioStore.ProfilesKey, string.Empty);
 
         _scenarioProfiles.Clear();
         foreach (var p in saved) _scenarioProfiles.Add(p);
@@ -393,6 +433,7 @@ public partial class DashboardViewModel
             _activeScenarioId = SelectedScenario.Id;
             OnPropertyChanged(nameof(IsSelectedScenarioActive));
         }
+        _lastScenarioPayload = CurrentScenarioPayload();
     }
 
     private void ApplyScenario()
@@ -411,6 +452,7 @@ public partial class DashboardViewModel
             OnPropertyChanged(nameof(ScenarioEnabled));
             ScenarioStore.SetEnabled(true);
         }
+        _lastScenarioPayload = CurrentScenarioPayload();
         ScenarioStore.RequestApply();
         OnPropertyChanged(nameof(IsSelectedScenarioActive));
         LogManager.Info($"Scenario selected for apply: {target.Name}", "ScenarioVM");
@@ -443,6 +485,11 @@ public partial class DashboardViewModel
         string fileName = Path.GetFileName(path);
         if (fileName.Length == 0) return false;
 
+        bool alreadyInSelected = _selectedScenario.LinkedApps.Any(
+            a => string.Equals(Path.GetFileName(a), fileName, StringComparison.OrdinalIgnoreCase));
+        if (!alreadyInSelected && _selectedScenario.LinkedApps.Count >= ScenarioProfileCodec.MaxLinkedApps)
+            return false;
+
         // Exclusive: strip this exe from every other profile.
         foreach (var p in _scenarioProfiles)
         {
@@ -451,7 +498,6 @@ public partial class DashboardViewModel
         }
 
         _selectedScenario.LinkedApps.RemoveAll(a => string.Equals(Path.GetFileName(a), fileName, StringComparison.OrdinalIgnoreCase));
-        if (_selectedScenario.LinkedApps.Count >= ScenarioProfileCodec.MaxLinkedApps) return false;
         _selectedScenario.LinkedApps.Add(path);
         SaveScenarios();
         SelectedScenario = ScenarioResolver.FindProfile(_scenarioProfiles, _selectedScenario?.Id);
@@ -502,12 +548,14 @@ public partial class DashboardViewModel
     private void RefreshCurvePresets()
     {
         ScenarioCurvePresets.Clear();
-        ScenarioCurvePresets.Add("Auto");
         foreach (string preset in new[] { "Quiet", "Balanced", "Performance", "Turbo" }) ScenarioCurvePresets.Add(preset);
         string saved = SettingsManager.GetString("FanCurvePresets", string.Empty);
         foreach (string preset in saved.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
         {
-            if (!ScenarioCurvePresets.Contains(preset)) ScenarioCurvePresets.Add(preset);
+            if (!string.Equals(preset, "Auto", StringComparison.OrdinalIgnoreCase) && !ScenarioCurvePresets.Contains(preset))
+            {
+                ScenarioCurvePresets.Add(preset);
+            }
         }
     }
 
