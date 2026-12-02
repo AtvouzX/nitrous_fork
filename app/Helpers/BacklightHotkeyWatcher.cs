@@ -62,7 +62,17 @@ public sealed class BacklightHotkeyWatcher : IDisposable
                 var watcher = new ManagementEventWatcher(scope, new WqlEventQuery(QueryText));
                 watcher.EventArrived += OnEventArrived;
                 watcher.Stopped += OnWatcherStopped;
-                watcher.Start();
+                try
+                {
+                    watcher.Start();
+                }
+                catch
+                {
+                    watcher.EventArrived -= OnEventArrived;
+                    watcher.Stopped -= OnWatcherStopped;
+                    watcher.Dispose();
+                    throw;
+                }
                 _watcher = watcher;
                 LogManager.Info("APGeEvent backlight-hotkey watcher started.", "Backlight");
             }
@@ -141,8 +151,11 @@ public sealed class BacklightHotkeyWatcher : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        lock (_lock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         Stop();
     }
 }

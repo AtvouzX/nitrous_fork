@@ -51,6 +51,7 @@ public sealed class ForegroundAppWatcher : IDisposable
     /// <summary>Re-reports the current foreground window (e.g. after session unlock).</summary>
     public void RaiseCurrentForeground()
     {
+        if (_disposed) return;
         var hwnd = User32.GetForegroundWindow();
         if (hwnd != IntPtr.Zero) HandleForeground(hwnd, force: true);
     }

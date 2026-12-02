@@ -25,9 +25,10 @@ public static class ScenarioCombiner
 
     private static int FanRank(ScenarioProfile p)
     {
-        if (!string.Equals(p.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase))
+        if (!string.IsNullOrWhiteSpace(p.FanCurvePreset) &&
+            !string.Equals(p.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase))
         {
-            return Math.Max(50, Math.Max(p.CustomFanSpeedCpu, p.CustomFanSpeedGpu));
+            return 60; // Curve ranks above Quiet (25) and Auto (0), below Max (100).
         }
 
         return p.FanMode switch

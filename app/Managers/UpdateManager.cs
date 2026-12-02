@@ -130,7 +130,10 @@ public static class UpdateManager
                 {
                     if (File.Exists(tempExe)) File.Delete(tempExe);
                 }
-                catch { }
+                catch (Exception delEx)
+                {
+                    LogManager.Debug($"Failed deleting temp update file: {delEx.Message}", "Update");
+                }
 
                 exitCallback.Invoke();
                 Program.ReleaseAppMutex();

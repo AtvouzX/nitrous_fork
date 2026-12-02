@@ -18,6 +18,7 @@ public static class SettingsManager
     private const long CacheTtlMs = 5000;
 
     private static volatile bool _isUiProcess;
+    private static string? _eventNameSuffixForTesting;
     private static readonly object _batchLock = new();
     private static int _signalSuppressDepth;
     private static bool _signalPendingInBatch;
@@ -26,8 +27,11 @@ public static class SettingsManager
 
     internal static void SetProcessRole(bool isUiProcess) => _isUiProcess = isUiProcess;
 
+    internal static void SetEventNameSuffixForTesting(string? suffix) => _eventNameSuffixForTesting = suffix;
+
     internal static string PeerSettingsEventName =>
-        _isUiProcess ? Program.UiToTraySettingsEventName : Program.TrayToUiSettingsEventName;
+        (_isUiProcess ? Program.UiToTraySettingsEventName : Program.TrayToUiSettingsEventName) +
+        (_eventNameSuffixForTesting ?? string.Empty);
 
     internal static IDisposable BeginBatch()
     {

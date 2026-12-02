@@ -140,7 +140,8 @@ public static class ScenarioStore
     /// </summary>
     public static void WriteThroughLegacy(ScenarioProfile profile, PowerProfile effectiveMode, bool isAcOnline)
     {
-        bool isCurve = !string.Equals(profile.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase);
+        bool isCurve = !string.IsNullOrWhiteSpace(profile.FanCurvePreset) &&
+                       !string.Equals(profile.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase);
         var effectiveFanMode = isCurve ? FanProfile.Medium : profile.FanMode;
 
         using (SettingsManager.BeginBatch())

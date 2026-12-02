@@ -159,7 +159,11 @@ public partial class NvidiaGpuManager
                         ControlType = 0,
                         Value = 0
                     };
-                    setControl(ref ctlRollback);
+                    int rollbackRet = setControl(ref ctlRollback);
+                    if (rollbackRet != 0)
+                    {
+                        LogManager.Warn($"SetWhisperMode rollback failed, ret={rollbackRet}", "NvidiaGpu");
+                    }
                     return false;
                 }
 

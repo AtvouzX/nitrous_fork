@@ -82,7 +82,7 @@ public partial class NvidiaGpuManager
             // If Whisper bound NvAPI/NVML handles while on battery, drop them so D3Cold can resume.
             if (!online && (_internalGpu != null || _nvmlDeviceHandle != IntPtr.Zero))
             {
-                ResetGpuHandle();
+                ResetGpuHandle(preserveWhisperState: true);
             }
             LogManager.Debug($"ApplyProfileOcAsync: dGPU is on battery or asleep; skipping OC for {profile}.", "NvidiaGpu");
             return 0;
