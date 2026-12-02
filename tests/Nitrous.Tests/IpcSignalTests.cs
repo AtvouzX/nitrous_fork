@@ -9,23 +9,44 @@ public class IpcSignalTests : IDisposable
 {
     private const string TestKey = "Test_IpcSignal_Scratch";
     private readonly bool _origRole;
+    private readonly string _suffix = $".test.{Guid.NewGuid():N}";
 
     public IpcSignalTests()
     {
         _origRole = SettingsManager.IsUiProcessRole;
+        SettingsManager.SetEventNameSuffixForTesting(_suffix);
     }
 
     public void Dispose()
     {
+        SettingsManager.SetEventNameSuffixForTesting(null);
         SettingsManager.SetProcessRole(_origRole);
         SettingsManager.Delete(TestKey);
     }
 
     [Fact]
+    public void PeerSettingsEventName_WithoutOverride_UsesDirectionalNames()
+    {
+        SettingsManager.SetEventNameSuffixForTesting(null);
+        try
+        {
+            SettingsManager.SetProcessRole(isUiProcess: true);
+            Assert.Equal(Program.UiToTraySettingsEventName, SettingsManager.PeerSettingsEventName);
+
+            SettingsManager.SetProcessRole(isUiProcess: false);
+            Assert.Equal(Program.TrayToUiSettingsEventName, SettingsManager.PeerSettingsEventName);
+        }
+        finally
+        {
+            SettingsManager.SetEventNameSuffixForTesting(_suffix);
+        }
+    }
+
+    [Fact]
     public void Save_FromUiRole_SignalsOnlyTrayListener()
     {
-        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
-        using var trayToUi = new EventWaitHandle(false, EventResetMode.AutoReset, Program.TrayToUiSettingsEventName);
+        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName + _suffix);
+        using var trayToUi = new EventWaitHandle(false, EventResetMode.AutoReset, Program.TrayToUiSettingsEventName + _suffix);
         uiToTray.Reset();
         trayToUi.Reset();
 
@@ -39,8 +60,8 @@ public class IpcSignalTests : IDisposable
     [Fact]
     public void Save_FromTrayRole_SignalsOnlyUiListener()
     {
-        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
-        using var trayToUi = new EventWaitHandle(false, EventResetMode.AutoReset, Program.TrayToUiSettingsEventName);
+        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName + _suffix);
+        using var trayToUi = new EventWaitHandle(false, EventResetMode.AutoReset, Program.TrayToUiSettingsEventName + _suffix);
         uiToTray.Reset();
         trayToUi.Reset();
 
@@ -54,7 +75,7 @@ public class IpcSignalTests : IDisposable
     [Fact]
     public void BeginBatch_EmitsSingleSignalOnOuterDispose()
     {
-        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
+        using var uiToTray = new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName + _suffix);
         uiToTray.Reset();
 
         SettingsManager.SetProcessRole(isUiProcess: true);

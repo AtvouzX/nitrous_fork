@@ -1005,10 +1005,14 @@ public class DashboardAndTrayUiTests
         RunInSta(() =>
         {
             int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+            int origCurve = SettingsManager.Get("IsCurveModeEnabled", 0);
+            int origExpert = SettingsManager.Get("ExpertMode", 0);
             int originalCpu = SettingsManager.Get("CustomFanSpeedCpu", 50);
             int originalGpu = SettingsManager.Get("CustomFanSpeedGpu", 50);
             int originalUnified = SettingsManager.Get("UnifiedFans", 0);
             SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("IsCurveModeEnabled", 0);
+            SettingsManager.Save("ExpertMode", 0);
             var vm = new DashboardViewModel();
             try
             {
@@ -1044,6 +1048,8 @@ public class DashboardAndTrayUiTests
             finally
             {
                 SettingsManager.Save("LastPowerMode", origPower);
+                SettingsManager.Save("IsCurveModeEnabled", origCurve);
+                SettingsManager.Save("ExpertMode", origExpert);
                 SettingsManager.Save("CustomFanSpeedCpu", originalCpu);
                 SettingsManager.Save("CustomFanSpeedGpu", originalGpu);
                 SettingsManager.Save("UnifiedFans", originalUnified);
@@ -1599,6 +1605,7 @@ public class DashboardAndTrayUiTests
         string origSrc = SettingsManager.GetString(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), "Stock");
         try
         {
+            NvidiaGpuManager.SetGpuAwakeForTesting(false);
             SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, 0);
             SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
 
@@ -1619,6 +1626,7 @@ public class DashboardAndTrayUiTests
         }
         finally
         {
+            NvidiaGpuManager.SetGpuAwakeForTesting(null);
             SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, origVendor);
             SettingsManager.Save("LastPowerMode", origPower);
             SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", origCore);
@@ -1667,6 +1675,7 @@ public class DashboardAndTrayUiTests
         int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
         try
         {
+            AcerWmiManager.SetUsbChargingReaderForTesting(() => null);
             SettingsManager.Save("ExpertMode", 0);
             SettingsManager.Save("LastPowerMode", (int)PowerProfile.Quiet);
 
@@ -1683,6 +1692,7 @@ public class DashboardAndTrayUiTests
         }
         finally
         {
+            AcerWmiManager.SetUsbChargingReaderForTesting(null);
             SettingsManager.Save("ExpertMode", origExpert);
             SettingsManager.Save("LastPowerMode", origPower);
         }
@@ -2076,6 +2086,8 @@ public class DashboardAndTrayUiTests
         RunInSta(() =>
         {
             int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+            int origCurve = SettingsManager.Get("IsCurveModeEnabled", 0);
+            long origCurveVersion = SettingsManager.GetLong("FanCurveVersion", 0L);
             SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
             var window = new NitrousDashboard();
             try
@@ -2094,6 +2106,8 @@ public class DashboardAndTrayUiTests
             {
                 window.Close();
                 SettingsManager.Save("LastPowerMode", origPower);
+                SettingsManager.Save("IsCurveModeEnabled", origCurve);
+                SettingsManager.Save("FanCurveVersion", origCurveVersion);
             }
         });
     }

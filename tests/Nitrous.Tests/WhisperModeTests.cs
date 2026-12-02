@@ -166,4 +166,34 @@ public class WhisperModeTests : IDisposable
             else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
         }
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ApplyProfileOcAsync_BatteryHandleTeardown_PreservesWhisperStateForDisable()
+    {
+        int origState = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+        try
+        {
+            NvidiaGpuManager.SetGpuAwakeForTesting(false);
+            using var manager = new NvidiaGpuManager();
+
+            // Simulate a bound NVML/NvAPI handle on battery when Eco enables WhisperMode
+            manager.SimulateBoundNvmlHandleForTesting();
+            await manager.ApplyProfileOcAsync(PowerProfile.Eco, isAcOnline: false);
+
+            Assert.Equal(NvidiaGpuManager.WhisperStateOn, SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1));
+            _calls.Clear();
+
+            // Switching Eco -> Balanced on battery must still turn WhisperMode OFF
+            await manager.ApplyProfileOcAsync(PowerProfile.Balanced, isAcOnline: false);
+
+            Assert.Single(_calls);
+            Assert.Equal((0u, 0), _calls[0]);
+            Assert.Equal(NvidiaGpuManager.WhisperStateOff, SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1));
+        }
+        finally
+        {
+            if (origState < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
+        }
+    }
 }

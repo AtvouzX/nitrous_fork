@@ -141,6 +141,8 @@ public class FanCurveWindowUiTests
         string origPreset = SettingsManager.GetString("ActiveFanCurvePreset", "Auto");
         int origCurveEnabled = SettingsManager.Get("IsCurveModeEnabled", 0);
         long origCurveVersion = SettingsManager.GetLong("FanCurveVersion", 0L);
+        string origCpuCurve = SettingsManager.GetString("CpuCurve_Performance", "");
+        string origGpuCurve = SettingsManager.GetString("GpuCurve_Performance", "");
 
         try
         {
@@ -175,6 +177,10 @@ public class FanCurveWindowUiTests
             SettingsManager.Save("ActiveFanCurvePreset", origPreset);
             SettingsManager.Save("IsCurveModeEnabled", origCurveEnabled);
             SettingsManager.Save("FanCurveVersion", origCurveVersion);
+            if (string.IsNullOrEmpty(origCpuCurve)) SettingsManager.Delete("CpuCurve_Performance");
+            else SettingsManager.Save("CpuCurve_Performance", origCpuCurve);
+            if (string.IsNullOrEmpty(origGpuCurve)) SettingsManager.Delete("GpuCurve_Performance");
+            else SettingsManager.Save("GpuCurve_Performance", origGpuCurve);
         }
     }
 }

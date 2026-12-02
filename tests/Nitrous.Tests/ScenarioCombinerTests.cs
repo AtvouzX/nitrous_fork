@@ -72,11 +72,11 @@ public class ScenarioCombinerTests
         b.FanMode = FanProfile.Medium;
         b.CustomFanSpeedCpu = 100;
         b.CustomFanSpeedGpu = 100;
-        b.FanCurvePreset = "Performance";
+        b.FanCurvePreset = "Auto";
 
         var merged = ScenarioCombiner.Combine([a, b]);
 
-        // Max (100) ties custom 100: Max listed first wins on tie.
+        // Max (100) ties fixed custom 100: Max listed first wins on tie.
         Assert.Equal(FanProfile.Max, merged.FanMode);
     }
 
@@ -127,5 +127,39 @@ public class ScenarioCombinerTests
         var merged = ScenarioCombiner.Combine([a, b]);
 
         Assert.Equal("Gaming", merged.FanCurvePreset);
+    }
+
+    [Fact]
+    public void Combine_CurvePresetWithStaleCustomSpeed_DoesNotTieMax()
+    {
+        var curve = Profile("CurveFan", PowerProfile.Balanced, PowerProfile.Balanced);
+        curve.FanCurvePreset = "Gaming";
+        curve.CustomFanSpeedCpu = 100;
+        curve.CustomFanSpeedGpu = 100;
+
+        var max = Profile("MaxFan", PowerProfile.Balanced, PowerProfile.Balanced);
+        max.FanMode = FanProfile.Max;
+
+        var merged = ScenarioCombiner.Combine([curve, max]);
+
+        Assert.Equal(FanProfile.Max, merged.FanMode);
+        Assert.Equal("Auto", merged.FanCurvePreset);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void Combine_BlankCurvePreset_TreatedAsNonCurveFanRank(string blankPreset)
+    {
+        var a = Profile("Quiet", PowerProfile.Balanced, PowerProfile.Balanced);
+        a.FanMode = FanProfile.Quiet;
+
+        var b = Profile("AutoBlank", PowerProfile.Balanced, PowerProfile.Balanced);
+        b.FanMode = FanProfile.Auto;
+        b.FanCurvePreset = blankPreset;
+
+        var merged = ScenarioCombiner.Combine([a, b]);
+
+        Assert.Equal(FanProfile.Quiet, merged.FanMode);
     }
 }
