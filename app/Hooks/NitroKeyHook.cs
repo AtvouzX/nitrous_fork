@@ -10,8 +10,9 @@ public partial class NitroKeyHook : IDisposable
 {
     private const int WM_SYSKEYDOWN = 0x0104;
 
-    private readonly IntPtr _hookID = IntPtr.Zero;
+    private IntPtr _hookID = IntPtr.Zero;
     private readonly User32.LowLevelKeyboardProc _proc;
+    private int _disposed;
 
     public event EventHandler? NitroKeyPressed;
 
@@ -21,7 +22,14 @@ public partial class NitroKeyHook : IDisposable
     {
         _proc = HookCallback;
         _hookID = SetHook(_proc);
-        Managers.LogManager.Debug("NitroKeyHook installed WH_KEYBOARD_LL hook.", "NitroKeyHook");
+        if (_hookID == IntPtr.Zero)
+        {
+            Managers.LogManager.Warn("NitroKeyHook failed to install WH_KEYBOARD_LL hook.", "NitroKeyHook");
+        }
+        else
+        {
+            Managers.LogManager.Debug("NitroKeyHook installed WH_KEYBOARD_LL hook.", "NitroKeyHook");
+        }
     }
 
     private static IntPtr SetHook(User32.LowLevelKeyboardProc proc)
@@ -37,8 +45,8 @@ public partial class NitroKeyHook : IDisposable
 
     private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
     {
-        // Only listen for key down events (ignore key releases)
-        if (nCode >= 0 && (wParam == (IntPtr)User32.WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
+        if (Volatile.Read(ref _disposed) == 0 &&
+            nCode >= 0 && (wParam == (IntPtr)User32.WM_KEYDOWN || wParam == (IntPtr)WM_SYSKEYDOWN))
         {
             var kbd = Marshal.PtrToStructure<User32.KBDLLHOOKSTRUCT>(lParam);
 
@@ -51,7 +59,11 @@ public partial class NitroKeyHook : IDisposable
                     _lastTriggerTick = now;
                     Managers.LogManager.Info($"Physical Nitro key detected (scanCode: {kbd.scanCode}). Dispatching activation.", "NitroKeyHook");
                     // Asynchronously dispatch the event so the OS keyboard hook callback returns immediately
-                    ThreadPool.QueueUserWorkItem(_ => NitroKeyPressed?.Invoke(this, EventArgs.Empty));
+                    ThreadPool.QueueUserWorkItem(_ =>
+                    {
+                        if (Volatile.Read(ref _disposed) == 0)
+                            NitroKeyPressed?.Invoke(this, EventArgs.Empty);
+                    });
                 }
             }
         }
@@ -61,7 +73,12 @@ public partial class NitroKeyHook : IDisposable
 
     public void Dispose()
     {
-        User32.UnhookWindowsHookEx(_hookID);
+        if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (_hookID != IntPtr.Zero)
+        {
+            User32.UnhookWindowsHookEx(_hookID);
+            _hookID = IntPtr.Zero;
+        }
         Managers.LogManager.Debug("NitroKeyHook unhooked.", "NitroKeyHook");
     }
 }

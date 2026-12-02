@@ -9,6 +9,7 @@ public class ActionDebouncer : IDisposable
     private System.Threading.Timer? _timer;
     private Action? _pendingAction;
     private readonly object _lock = new();
+    private bool _disposed;
 
     public ActionDebouncer()
     {
@@ -17,6 +18,7 @@ public class ActionDebouncer : IDisposable
             Action? action;
             lock (_lock)
             {
+                if (_disposed) return;
                 action = _pendingAction;
                 _pendingAction = null;
             }
@@ -28,6 +30,7 @@ public class ActionDebouncer : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
             _pendingAction = action;
             if (_timer == null)
             {
@@ -44,6 +47,8 @@ public class ActionDebouncer : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
+            _disposed = true;
             _timer?.Dispose();
             _timer = null;
             _pendingAction = null;

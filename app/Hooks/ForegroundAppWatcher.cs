@@ -18,7 +18,9 @@ public sealed class ForegroundAppWatcher : IDisposable
 {
     private const int MaxCacheEntries = 64;
 
-    private readonly Dictionary<uint, string> _exeCache = new();
+    private readonly record struct CachedExe(string FileName, long CreateTime);
+
+    private readonly Dictionary<uint, CachedExe> _exeCache = new();
     private readonly object _cacheLock = new();
     private User32.WinEventProc? _winEventProc; // rooted for hook lifetime
     private IntPtr _hook;
@@ -30,6 +32,7 @@ public sealed class ForegroundAppWatcher : IDisposable
 
     public bool Start()
     {
+        if (_disposed) return false;
         if (_hook != IntPtr.Zero) return true;
 
         _winEventProc = OnWinEvent;
@@ -83,39 +86,45 @@ public sealed class ForegroundAppWatcher : IDisposable
 
     private string? ResolveExeFileName(uint pid)
     {
-        lock (_cacheLock)
-        {
-            if (_exeCache.TryGetValue(pid, out string? cached)) return cached;
-        }
-
-        string? fileName = null;
         IntPtr handle = Kernel32.OpenProcess(Kernel32.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-        if (handle != IntPtr.Zero)
+        if (handle == IntPtr.Zero) return null;
+
+        try
         {
-            try
+            long createTime = Kernel32.GetProcessTimes(handle, out long created, out _, out _, out _) ? created : 0;
+            if (createTime != 0)
             {
-                var buffer = new StringBuilder(1024);
-                uint size = (uint)buffer.Capacity;
-                if (Kernel32.QueryFullProcessImageName(handle, 0, buffer, ref size))
+                lock (_cacheLock)
                 {
-                    fileName = Path.GetFileName(buffer.ToString());
+                    if (_exeCache.TryGetValue(pid, out var cached) && cached.CreateTime == createTime)
+                    {
+                        return cached.FileName;
+                    }
                 }
             }
-            finally
-            {
-                Kernel32.CloseHandle(handle);
-            }
-        }
 
-        if (fileName != null)
-        {
-            lock (_cacheLock)
+            var buffer = new StringBuilder(1024);
+            uint size = (uint)buffer.Capacity;
+            if (!Kernel32.QueryFullProcessImageName(handle, 0, buffer, ref size))
             {
-                if (_exeCache.Count >= MaxCacheEntries) _exeCache.Clear();
-                _exeCache[pid] = fileName;
+                return null;
             }
+
+            string? fileName = Path.GetFileName(buffer.ToString());
+            if (!string.IsNullOrEmpty(fileName) && createTime != 0)
+            {
+                lock (_cacheLock)
+                {
+                    if (_exeCache.Count >= MaxCacheEntries) _exeCache.Clear();
+                    _exeCache[pid] = new CachedExe(fileName, createTime);
+                }
+            }
+            return fileName;
         }
-        return fileName;
+        finally
+        {
+            Kernel32.CloseHandle(handle);
+        }
     }
 
     public void Dispose()
