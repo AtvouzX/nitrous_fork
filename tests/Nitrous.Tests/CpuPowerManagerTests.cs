@@ -58,30 +58,66 @@ public class CpuPowerManagerTests
     [Fact]
     public async Task ApplyProfileLimitsAsync_CalledTwice_TriggersCacheGuard()
     {
-        // Reset cache for test isolation
         CpuPowerManager.ResetCacheForTesting();
+        CpuPowerManager.SetLimitsApplierForTesting((_, _, _, _, _, _) => true);
+        try
+        {
+            // Apply profile once
+            await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
 
-        // Apply profile once
-        await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
-        
-        // Assert cache is updated
-        var acMinField = typeof(CpuPowerManager).GetField("_lastAcMin", BindingFlags.Static | BindingFlags.NonPublic);
-        Assert.NotNull(acMinField);
-        var lastAcMin = (int)(acMinField.GetValue(null) ?? -1);
-        Assert.NotEqual(-1, lastAcMin);
+            // Assert cache is updated
+            var acMinField = typeof(CpuPowerManager).GetField("_lastAcMin", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.NotNull(acMinField);
+            var lastAcMin = (int)(acMinField.GetValue(null) ?? -1);
+            Assert.NotEqual(-1, lastAcMin);
 
-        int countAfterFirst = CpuPowerManager.ExecutionCount;
-        Assert.True(countAfterFirst > 0, "First call should execute power application");
+            int countAfterFirst = CpuPowerManager.ExecutionCount;
+            Assert.True(countAfterFirst > 0, "First call should execute power application");
 
-        // Applying it twice should return immediately due to cache guard without re-executing
-        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
-        await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
-        stopwatch.Stop();
-        
-        // Ensure execution was bypassed by cache guard (deterministic)
-        Assert.Equal(countAfterFirst, CpuPowerManager.ExecutionCount);
+            // Applying it twice should return immediately due to cache guard without re-executing
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
+            stopwatch.Stop();
 
-        // Ensure it ran fast (cache hit) with a safe margin for CI hypervisor load
-        Assert.True(stopwatch.ElapsedMilliseconds < 500, $"Second call took {stopwatch.ElapsedMilliseconds}ms; should return quickly due to cache guard");
+            Assert.Equal(countAfterFirst, CpuPowerManager.ExecutionCount);
+            Assert.True(stopwatch.ElapsedMilliseconds < 500, $"Second call took {stopwatch.ElapsedMilliseconds}ms; should return quickly due to cache guard");
+        }
+        finally
+        {
+            CpuPowerManager.SetLimitsApplierForTesting(null);
+            CpuPowerManager.ResetCacheForTesting();
+        }
+    }
+
+    [Fact]
+    public async Task ApplyProfileLimitsAsync_WhenApplyFails_DoesNotPoisonCache()
+    {
+        CpuPowerManager.ResetCacheForTesting();
+        CpuPowerManager.SetLimitsApplierForTesting((_, _, _, _, _, _) => false);
+        try
+        {
+            await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
+
+            var acMinField = typeof(CpuPowerManager).GetField("_lastAcMin", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.NotNull(acMinField);
+            Assert.Equal(-1, (int)(acMinField.GetValue(null) ?? -1));
+            Assert.Equal(1, CpuPowerManager.ExecutionCount);
+
+            await CpuPowerManager.ApplyProfileLimitsAsync(PowerProfile.Balanced);
+            Assert.Equal(2, CpuPowerManager.ExecutionCount);
+        }
+        finally
+        {
+            CpuPowerManager.SetLimitsApplierForTesting(null);
+            CpuPowerManager.ResetCacheForTesting();
+        }
+    }
+
+    [Fact]
+    public void CheckAllPowerWritesSucceeded_DetectsNonZeroWin32ErrorCodes()
+    {
+        Assert.True(CpuPowerManager.CheckAllPowerWritesSucceeded(0, 0, 0, 0, 0, 0, 0));
+        Assert.False(CpuPowerManager.CheckAllPowerWritesSucceeded(0, 5, 0, 0, 0, 0, 0));
+        Assert.False(CpuPowerManager.CheckAllPowerWritesSucceeded(0, 0, 0, 0, 0, 0, 1));
     }
 }

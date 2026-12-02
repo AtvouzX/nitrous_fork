@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Nitrous.Enums;
 using Nitrous.Interop;
@@ -20,6 +21,7 @@ public static class CpuPowerManager
 
 
     private static readonly object _cacheLock = new();
+    private static readonly SemaphoreSlim _applyGate = new(1, 1);
 
     // Cache the applied state to prevent redundant powercfg process executions
     private static int _lastAcMin = -1;
@@ -28,8 +30,17 @@ public static class CpuPowerManager
     private static int _lastDcMin = -1;
     private static int _lastDcMax = -1;
     private static int _lastDcBoost = -1;
+    private static Func<int, int, int, int, int, int, bool>? _applyLimitsOverride;
 
     internal static int ExecutionCount { get; private set; }
+
+    internal static void SetLimitsApplierForTesting(Func<int, int, int, int, int, int, bool>? applier)
+    {
+        lock (_cacheLock)
+        {
+            _applyLimitsOverride = applier;
+        }
+    }
 
     internal static void ResetCacheForTesting()
     {
@@ -137,45 +148,74 @@ public static class CpuPowerManager
 
     private static async Task SetDualLimitsAsync(int acMin, int acMax, int acBoost, int dcMin, int dcMax, int dcBoost)
     {
-        lock (_cacheLock)
+        await _applyGate.WaitAsync().ConfigureAwait(false);
+        try
         {
-            // Zero-Process Execution: Prevent redundant process spawns if state hasn't changed
-            if (AreLimitsApplied(acMin, acMax, acBoost, dcMin, dcMax, dcBoost))
+            Func<int, int, int, int, int, int, bool>? testApplier;
+            lock (_cacheLock)
             {
-                return;
+                // Zero-Process Execution: Prevent redundant process spawns if state hasn't changed
+                if (AreLimitsApplied(acMin, acMax, acBoost, dcMin, dcMax, dcBoost))
+                {
+                    return;
+                }
+                ExecutionCount++;
+                testApplier = _applyLimitsOverride;
             }
 
-            _lastAcMin = acMin;
-            _lastAcMax = acMax;
-            _lastAcBoost = acBoost;
-            _lastDcMin = dcMin;
-            _lastDcMax = dcMax;
-            _lastDcBoost = dcBoost;
-            ExecutionCount++;
+            bool applied = testApplier != null
+                ? testApplier(acMin, acMax, acBoost, dcMin, dcMax, dcBoost)
+                : await Task.Run(() =>
+                {
+                    if (ApplyInProcessLimits(acMin, acMax, acBoost, dcMin, dcMax, dcBoost))
+                    {
+                        return true;
+                    }
+
+                    bool ok = RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN {acMin}");
+                    ok &= RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX {acMax}");
+                    ok &= RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR {BoostModeGuid} {acBoost}");
+
+                    ok &= RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN {dcMin}");
+                    ok &= RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX {dcMax}");
+                    ok &= RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR {BoostModeGuid} {dcBoost}");
+
+                    ok &= RunPowerCfg("/setactive SCHEME_CURRENT");
+                    return ok;
+                }).ConfigureAwait(false);
+
+            if (applied)
+            {
+                lock (_cacheLock)
+                {
+                    _lastAcMin = acMin;
+                    _lastAcMax = acMax;
+                    _lastAcBoost = acBoost;
+                    _lastDcMin = dcMin;
+                    _lastDcMax = dcMax;
+                    _lastDcBoost = dcBoost;
+                }
+            }
         }
-
-        await Task.Run(() =>
+        finally
         {
-            bool success = ApplyInProcessLimits(acMin, acMax, acBoost, dcMin, dcMax, dcBoost);
-            if (!success)
-            {
-                RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN {acMin}");
-                RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX {acMax}");
-                RunPowerCfg($"/setacvalueindex SCHEME_CURRENT SUB_PROCESSOR {BoostModeGuid} {acBoost}");
-
-                RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMIN {dcMin}");
-                RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR PROCTHROTTLEMAX {dcMax}");
-                RunPowerCfg($"/setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR {BoostModeGuid} {dcBoost}");
-
-                RunPowerCfg("/setactive SCHEME_CURRENT");
-            }
-        });
+            _applyGate.Release();
+        }
     }
 
     private static bool AreLimitsApplied(int acMin, int acMax, int acBoost, int dcMin, int dcMax, int dcBoost)
     {
         return _lastAcMin == acMin && _lastAcMax == acMax && _lastAcBoost == acBoost &&
                _lastDcMin == dcMin && _lastDcMax == dcMax && _lastDcBoost == dcBoost;
+    }
+
+    internal static bool CheckAllPowerWritesSucceeded(params uint[] errorCodes)
+    {
+        foreach (uint code in errorCodes)
+        {
+            if (code != 0) return false;
+        }
+        return true;
     }
 
     private static bool ApplyInProcessLimits(int acMin, int acMax, int acBoost, int dcMin, int dcMax, int dcBoost)
@@ -191,18 +231,21 @@ public static class CpuPowerManager
             Guid setMax = GUID_PROCTHROTTLEMAX;
             Guid setBoost = GUID_PERFBOOSTMODE;
 
-            // Apply AC settings
-            Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMin, (uint)acMin);
-            Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMax, (uint)acMax);
-            Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setBoost, (uint)acBoost);
+            // Apply AC and DC settings and verify all Win32 return codes (0 == ERROR_SUCCESS)
+            uint r1 = Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMin, (uint)acMin);
+            uint r2 = Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMax, (uint)acMax);
+            uint r3 = Powrprof.PowerWriteACValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setBoost, (uint)acBoost);
 
-            // Apply DC settings
-            Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMin, (uint)dcMin);
-            Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMax, (uint)dcMax);
-            Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setBoost, (uint)dcBoost);
+            uint r4 = Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMin, (uint)dcMin);
+            uint r5 = Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setMax, (uint)dcMax);
+            uint r6 = Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setBoost, (uint)dcBoost);
 
-            // Flush and commit settings instantly
-            Powrprof.PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
+            uint r7 = Powrprof.PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
+            if (!CheckAllPowerWritesSucceeded(r1, r2, r3, r4, r5, r6, r7))
+            {
+                LogManager.Warn($"In-process power limit write returned non-zero status ({r1},{r2},{r3},{r4},{r5},{r6},{r7}); falling back to powercfg.", "CpuPower");
+                return false;
+            }
             return true;
         }
         catch (Exception ex)
@@ -216,7 +259,7 @@ public static class CpuPowerManager
         }
     }
 
-    private static void RunPowerCfg(string args)
+    private static bool RunPowerCfg(string args)
     {
         try
         {
@@ -226,11 +269,14 @@ public static class CpuPowerManager
                 UseShellExecute = false
             };
             using var p = Process.Start(psi);
-            p?.WaitForExit();
+            if (p == null) return false;
+            p.WaitForExit();
+            return p.ExitCode == 0;
         }
         catch (Exception ex)
         {
             LogManager.Error($"PowerCfg execution error: {ex.Message}", ex, "CpuPower");
+            return false;
         }
     }
 }
