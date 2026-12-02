@@ -9,18 +9,23 @@ namespace Nitrous.Managers;
 
 public static class DisplayManager
 {
-    private static int _cachedMaxRefreshRate = 0;
+    private static volatile int _cachedMaxRefreshRate;
+
+    public static void InvalidateRefreshRateCache() => _cachedMaxRefreshRate = 0;
 
     public static int GetPrimaryMaxRefreshRate()
     {
-        if (_cachedMaxRefreshRate > 0) return _cachedMaxRefreshRate;
+        int cached = _cachedMaxRefreshRate;
+        if (cached > 0) return cached;
 
         int maxHz = 60;
+        bool queried = false;
         try
         {
             var mode = new User32.DEVMODEW { dmSize = (short)Marshal.SizeOf<User32.DEVMODEW>() };
             if (User32.EnumDisplaySettingsW(null, User32.ENUM_CURRENT_SETTINGS, ref mode))
             {
+                queried = true;
                 int currentWidth = mode.dmPelsWidth;
                 int currentHeight = mode.dmPelsHeight;
                 int i = 0;
@@ -41,7 +46,10 @@ public static class DisplayManager
             LogManager.Warn($"EnumDisplaySettings failed to query refresh rate: {ex.Message}", "Display");
         }
 
-        _cachedMaxRefreshRate = maxHz;
+        if (queried)
+        {
+            _cachedMaxRefreshRate = maxHz;
+        }
         return maxHz;
     }
 

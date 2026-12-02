@@ -73,4 +73,14 @@ public class DisplayManagerTests
         Assert.Equal(0, SettingsManager.Get("GpuMemory_Turbo", -1));
         Assert.Equal(1, SettingsManager.Get("GpuOffsetsMigratedToStock_v1", 0));
     }
+
+    [Fact]
+    public void InvalidateRefreshRateCache_AllowsRequeryCleanly()
+    {
+        int first = DisplayManager.GetPrimaryMaxRefreshRate();
+        DisplayManager.InvalidateRefreshRateCache();
+        int second = DisplayManager.GetPrimaryMaxRefreshRate();
+        Assert.True(first >= 60);
+        Assert.True(second >= 60);
+    }
 }
