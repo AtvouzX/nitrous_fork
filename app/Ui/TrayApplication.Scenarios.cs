@@ -45,29 +45,45 @@ public partial class TrayApplication : ApplicationContext
     private bool _scenarioSessionLocked;
 
     private string? _appSyncActiveId;
+    private bool _appSyncIsCombined;
     private readonly List<(string Exe, string ProfileId)> _syncContributors = [];
     private readonly object _syncStateLock = new(); // hook, debounce/exit timers, settings-sync threads
+    private readonly SemaphoreSlim _scenarioApplyGate = new(1, 1);
     private readonly List<Process> _watchedAppProcesses = [];
     private System.Threading.Timer? _appExitTimer;
 
     /// <summary>Pure apply-plan seam: decides mode + fan action without touching hardware.</summary>
-    internal static ScenarioApplyPlan BuildScenarioApplyPlan(ScenarioProfile profile, bool isAcOnline, IReadOnlyList<PowerProfile> supportedProfiles)
+    internal static ScenarioApplyPlan BuildScenarioApplyPlan(
+        ScenarioProfile profile,
+        bool isAcOnline,
+        IReadOnlyList<PowerProfile> supportedProfiles,
+        int batteryPercent = 100,
+        bool expertMode = false)
     {
-        var effective = ScenarioResolver.EffectiveMode(profile, isAcOnline, supportedProfiles);
-        var fanAction = profile.FanCurvePreset != "Auto"
+        var rawMode = ScenarioResolver.EffectiveMode(profile, isAcOnline, supportedProfiles);
+        var effective = HardwareSafetyPolicy.ResolveProfileWrite(rawMode, isAcOnline, batteryPercent, expertMode);
+        bool isCurve = !string.Equals(profile.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase);
+        var fanAction = isCurve
             ? ScenarioFanAction.Curve
             : profile.FanMode == FanProfile.Medium
                 ? ScenarioFanAction.FixedSpeeds
                 : ScenarioFanAction.PresetMode;
+        var effectiveFanMode = isCurve ? FanProfile.Medium : profile.FanMode;
         return new ScenarioApplyPlan(
-            effective, fanAction, profile.FanMode,
+            effective, fanAction, effectiveFanMode,
             profile.CustomFanSpeedCpu, profile.CustomFanSpeedGpu, profile.FanCurvePreset);
     }
 
-    internal static ScenarioApplyPlan BuildScenarioApplyPlan(ScenarioProfile profile, bool isAcOnline, bool turboSupported) =>
+    internal static ScenarioApplyPlan BuildScenarioApplyPlan(
+        ScenarioProfile profile,
+        bool isAcOnline,
+        bool turboSupported,
+        int batteryPercent = 100,
+        bool expertMode = false) =>
         BuildScenarioApplyPlan(profile, isAcOnline, turboSupported
             ? [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance, PowerProfile.Turbo]
-            : [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance]);
+            : [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance],
+            batteryPercent, expertMode);
 
     internal void InitializeScenarioSyncBaselines()
     {
@@ -144,43 +160,55 @@ public partial class TrayApplication : ApplicationContext
     {
         if (e.Reason == SessionSwitchReason.SessionLock)
         {
-            _scenarioSessionLocked = true;
-            _pendingForegroundExe = null;
+            lock (_syncStateLock)
+            {
+                _scenarioSessionLocked = true;
+                _pendingForegroundExe = null;
+            }
         }
         else if (e.Reason == SessionSwitchReason.SessionUnlock)
         {
-            _scenarioSessionLocked = false;
+            lock (_syncStateLock) { _scenarioSessionLocked = false; }
             _foregroundWatcher?.RaiseCurrentForeground();
         }
     }
 
     private void OnForegroundExeChanged(object? sender, string? exeFileName)
     {
-        // Null = own process or unresolvable: ignored entirely, never a no-match.
-        if (exeFileName == null || _scenarioSessionLocked) return;
+        if (exeFileName == null) return;
 
-        // Manual apply suppresses App Sync re-match for the same foreground exe
-        // until focus moves to a different exe. Prevents watcher fighting the user.
-        if (_suppressedForegroundExe != null)
+        lock (_syncStateLock)
         {
-            if (string.Equals(exeFileName, _suppressedForegroundExe, StringComparison.OrdinalIgnoreCase)) return;
-            _suppressedForegroundExe = null;
+            if (_scenarioSessionLocked) return;
+
+            // Manual apply suppresses App Sync re-match for the same foreground exe
+            // until focus moves to a different exe. Prevents watcher fighting the user.
+            if (_suppressedForegroundExe != null)
+            {
+                if (string.Equals(exeFileName, _suppressedForegroundExe, StringComparison.OrdinalIgnoreCase)) return;
+                _suppressedForegroundExe = null;
+            }
+
+            if (string.Equals(exeFileName, _lastForegroundExe, StringComparison.OrdinalIgnoreCase)) return;
+
+            _pendingForegroundExe = exeFileName;
+            _scenarioDebounceTimer?.Change(750, Timeout.Infinite);
         }
-
-        if (string.Equals(exeFileName, _lastForegroundExe, StringComparison.OrdinalIgnoreCase)) return;
-
-        _pendingForegroundExe = exeFileName;
-        _scenarioDebounceTimer?.Change(750, Timeout.Infinite);
     }
 
     private async void OnScenarioDebounceElapsed(object? state)
     {
         try
         {
-            string? exe = _pendingForegroundExe;
-            _pendingForegroundExe = null;
-            if (exe == null || _scenarioSessionLocked || !ScenarioStore.IsEnabled) return;
-            _lastForegroundExe = exe;
+            string? exe;
+            lock (_syncStateLock)
+            {
+                exe = _pendingForegroundExe;
+                _pendingForegroundExe = null;
+                if (exe == null || _scenarioSessionLocked) return;
+                _lastForegroundExe = exe;
+            }
+            if (!ScenarioStore.IsEnabled) return;
 
             var profiles = ScenarioStore.LoadProfiles();
 
@@ -193,13 +221,15 @@ public partial class TrayApplication : ApplicationContext
             AddSyncContributor(exe, matchedProfile.Id);
 
             bool onlyMatchedContributor;
+            string? syncActiveId;
             lock (_syncStateLock)
             {
                 onlyMatchedContributor = _syncContributors.All(c => c.ProfileId == matchedProfile.Id);
+                syncActiveId = _appSyncActiveId;
             }
 
             bool alreadyApplied = matchedProfile.Id == ScenarioStore.GetActiveId()
-                                  && _appSyncActiveId == matchedProfile.Id
+                                  && syncActiveId == matchedProfile.Id
                                   && onlyMatchedContributor;
             if (alreadyApplied)
             {
@@ -232,16 +262,37 @@ public partial class TrayApplication : ApplicationContext
     /// </summary>
     private async Task RecomputeSyncContributorsAsync()
     {
+        if (Volatile.Read(ref _cleanedUp) != 0) return;
+        await _scenarioApplyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _cleanedUp) != 0) return;
+            await RecomputeSyncContributorsCoreAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Volatile.Read(ref _cleanedUp) == 0)
+            {
+                try { _scenarioApplyGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async Task RecomputeSyncContributorsCoreAsync()
+    {
         var profiles = ScenarioStore.LoadProfiles();
 
         List<(string Exe, string ProfileId)> contributors;
         string? syncActiveId;
+        bool syncIsCombined;
         lock (_syncStateLock)
         {
             // Rare event path (match/exit only): process checks under the gate are fine.
             _syncContributors.RemoveAll(c => !IsExeRunning(c.Exe));
             contributors = [.. _syncContributors];
             syncActiveId = _appSyncActiveId;
+            syncIsCombined = _appSyncIsCombined;
         }
 
         if (contributors.Count == 0)
@@ -258,11 +309,11 @@ public partial class TrayApplication : ApplicationContext
         if (contributors.Count == 0)
         {
             var exitResolution = ScenarioResolver.ResolveAppExit(
-                profiles, ScenarioStore.GetActiveId(), ScenarioStore.GetSelectedId(), syncActiveId);
+                profiles, ScenarioStore.GetActiveId(), ScenarioStore.GetSelectedId(), syncActiveId, syncIsCombined);
             ClearSyncState();
             if (exitResolution.Reason == ScenarioSwitchReason.Revert)
             {
-                await ApplyScenarioAsync(exitResolution.TargetActiveId, "AppSync:Exit");
+                await ApplyScenarioCoreAsync(exitResolution.TargetActiveId, "AppSync:Exit").ConfigureAwait(false);
             }
             return;
         }
@@ -286,23 +337,29 @@ public partial class TrayApplication : ApplicationContext
         var effective = contributorProfiles.Count == 1
             ? contributorProfiles[0]
             : ScenarioCombiner.Combine(contributorProfiles);
-        lock (_syncStateLock) { _appSyncActiveId = effective.Id; }
+        lock (_syncStateLock)
+        {
+            _appSyncActiveId = effective.Id;
+            _appSyncIsCombined = contributorProfiles.Count > 1;
+        }
 
-        await ApplyScenarioProfileAsync(effective, contributorProfiles.Count == 1 ? "AppSync:Match" : "AppSync:Combine");
+        await ApplyScenarioProfileCoreAsync(effective, contributorProfiles.Count == 1 ? "AppSync:Match" : "AppSync:Combine").ConfigureAwait(false);
         WatchContributors();
     }
 
     private void WatchContributors()
     {
         ClearProcessWatches();
-        _appExitTimer ??= new System.Threading.Timer(OnAppExitCheck, null, Timeout.Infinite, Timeout.Infinite);
 
         List<string> contributorExes;
         lock (_syncStateLock)
         {
+            if (Volatile.Read(ref _cleanedUp) != 0) return;
+            _appExitTimer ??= new System.Threading.Timer(OnAppExitCheck, null, Timeout.Infinite, Timeout.Infinite);
             contributorExes = _syncContributors.Select(c => c.Exe).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         }
 
+        var newWatches = new List<Process>();
         foreach (string exe in contributorExes)
         {
             string processName = Path.GetFileNameWithoutExtension(exe);
@@ -314,7 +371,7 @@ public partial class TrayApplication : ApplicationContext
                     {
                         process.EnableRaisingEvents = true;
                         process.Exited += OnWatchedAppExited;
-                        _watchedAppProcesses.Add(process);
+                        newWatches.Add(process);
                     }
                     catch (Exception ex)
                     {
@@ -328,12 +385,31 @@ public partial class TrayApplication : ApplicationContext
                 LogManager.Warn($"App Sync watch setup failed: {ex.Message}", "AppSync");
             }
         }
+
+        lock (_syncStateLock)
+        {
+            if (Volatile.Read(ref _cleanedUp) == 0)
+            {
+                _watchedAppProcesses.AddRange(newWatches);
+                return;
+            }
+        }
+
+        foreach (var process in newWatches)
+        {
+            try { process.Exited -= OnWatchedAppExited; process.Dispose(); }
+            catch (Exception ex) { LogManager.Debug($"App Sync late cleanup failed: {ex.Message}", "AppSync"); }
+        }
     }
 
     private void OnWatchedAppExited(object? sender, EventArgs e)
     {
         // Short delay absorbs exit/restart races before the still-running check.
-        _appExitTimer?.Change(1000, Timeout.Infinite);
+        lock (_syncStateLock)
+        {
+            try { _appExitTimer?.Change(1000, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     private static bool IsExeRunning(string exeFileName)
@@ -369,7 +445,15 @@ public partial class TrayApplication : ApplicationContext
 
     private void ClearProcessWatches()
     {
-        foreach (var process in _watchedAppProcesses)
+        List<Process> snapshot;
+        lock (_syncStateLock)
+        {
+            if (_watchedAppProcesses.Count == 0) return;
+            snapshot = [.. _watchedAppProcesses];
+            _watchedAppProcesses.Clear();
+        }
+
+        foreach (var process in snapshot)
         {
             try
             {
@@ -381,7 +465,6 @@ public partial class TrayApplication : ApplicationContext
                 LogManager.Debug($"App Sync watch cleanup failed: {ex.Message}", "AppSync");
             }
         }
-        _watchedAppProcesses.Clear();
     }
 
     internal void ClearSyncState()
@@ -391,6 +474,7 @@ public partial class TrayApplication : ApplicationContext
         {
             _syncContributors.Clear();
             _appSyncActiveId = null;
+            _appSyncIsCombined = false;
         }
     }
 
@@ -399,7 +483,11 @@ public partial class TrayApplication : ApplicationContext
     {
         try
         {
-            if (!ScenarioStore.IsEnabled) return;
+            if (!ScenarioStore.IsEnabled)
+            {
+                ClearSyncState();
+                return;
+            }
 
             string activeId = ScenarioStore.GetActiveId();
             int request = ScenarioStore.GetApplyRequest();
@@ -449,16 +537,35 @@ public partial class TrayApplication : ApplicationContext
     /// </summary>
     internal async Task ApplyScenarioAsync(string? targetId, string reason)
     {
+        if (Volatile.Read(ref _cleanedUp) != 0) return;
+        await _scenarioApplyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _cleanedUp) != 0) return;
+            await ApplyScenarioCoreAsync(targetId, reason).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (Volatile.Read(ref _cleanedUp) == 0)
+            {
+                try { _scenarioApplyGate.Release(); }
+                catch (ObjectDisposedException) { }
+            }
+        }
+    }
+
+    private async Task ApplyScenarioCoreAsync(string? targetId, string reason)
+    {
         var profiles = ScenarioStore.LoadProfiles();
         if (profiles.Count == 0) return;
 
         var profile = ScenarioResolver.FindProfile(profiles, targetId)
                       ?? ScenarioResolver.FindProfile(profiles, ScenarioStore.GetActiveId())
                       ?? profiles[0];
-        await ApplyScenarioProfileAsync(profile, reason);
+        await ApplyScenarioProfileCoreAsync(profile, reason).ConfigureAwait(false);
     }
 
-    private async Task ApplyScenarioProfileAsync(ScenarioProfile profileToApply, string reason)
+    private async Task ApplyScenarioProfileCoreAsync(ScenarioProfile profileToApply, string reason)
     {
         try
         {
@@ -479,13 +586,17 @@ public partial class TrayApplication : ApplicationContext
             {
                 // Manual apply wins over App Sync; stop holding the sync profile.
                 ClearSyncState();
-                _suppressedForegroundExe = _lastForegroundExe;
+                lock (_syncStateLock)
+                {
+                    _suppressedForegroundExe = _lastForegroundExe;
+                }
             }
 
-            bool isAc = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
-            var plan = BuildScenarioApplyPlan(profile, isAc, AcerWmiManager.GetSupportedProfiles());
+            var (onAc, batteryPercent) = AcerWmiManager.GetPowerState();
+            bool expertMode = SettingsManager.GetInt("ExpertMode", 0) == 1;
+            var plan = BuildScenarioApplyPlan(profile, onAc, AcerWmiManager.GetSupportedProfiles(), batteryPercent, expertMode);
 
-            string signature = $"{profile.Id}|{plan.EffectiveMode}|{plan.FanAction}|{plan.FanMode}|{plan.CustomFanSpeedCpu}|{plan.CustomFanSpeedGpu}|{plan.FanCurvePreset}|{isAc}|{profile.BacklightTimeout}|{profile.LightingEffect}|{string.Join(",", profile.ZoneColors)}";
+            string signature = $"{profile.Id}|{plan.EffectiveMode}|{plan.FanAction}|{plan.FanMode}|{plan.CustomFanSpeedCpu}|{plan.CustomFanSpeedGpu}|{plan.FanCurvePreset}|{onAc}|{profile.BacklightTimeout}|{profile.LightingEffect}|{string.Join(",", profile.ZoneColors)}";
             bool changed = signature != _lastAppliedScenarioSignature;
             _lastAppliedScenarioSignature = signature;
 
@@ -493,7 +604,7 @@ public partial class TrayApplication : ApplicationContext
             _lastScenarioActiveId = profile.Id;
             // Capture before write-through overwrites the saved timeout value.
             bool previousTimeout = AcerWmiManager.GetBacklightTimeout();
-            ScenarioStore.WriteThroughLegacy(profile, plan.EffectiveMode, isAc);
+            ScenarioStore.WriteThroughLegacy(profile, plan.EffectiveMode, onAc);
 
             await AcerWmiManager.ApplyPowerProfileAsync(plan.EffectiveMode).ConfigureAwait(false);
 
@@ -512,11 +623,11 @@ public partial class TrayApplication : ApplicationContext
 
             if (SettingsManager.Get("ManageCpuPower", 0) == 1)
             {
-                _ = CpuPowerManager.ApplyProfileLimitsAsync(plan.EffectiveMode, isAc);
+                _ = CpuPowerManager.ApplyProfileLimitsAsync(plan.EffectiveMode, onAc);
             }
 
             // GPU offsets stay keyed by PowerProfile; existing AC/awake gating inside.
-            _ = _gpuManager.ApplyProfileOcAsync(plan.EffectiveMode, isAc);
+            _ = _gpuManager.ApplyProfileOcAsync(plan.EffectiveMode, onAc);
 
             ApplyScenarioKeyboard(profile, previousTimeout);
 

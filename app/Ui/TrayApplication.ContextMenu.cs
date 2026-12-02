@@ -125,7 +125,7 @@ public partial class TrayApplication : ApplicationContext
 
         // The active power mode owns the fan table in Quiet and Turbo: show that in the
         // menu itself instead of letting clicks silently do nothing.
-        fanMenu.DropDownOpening += (_, _) =>
+        void UpdateFanMenuStatus()
         {
             bool allowed = AcerWmiManager.IsFanControlAllowed();
             fanMenu.Text = allowed ? "Fan Profile" : "Fan Profile (locked)";
@@ -136,7 +136,9 @@ public partial class TrayApplication : ApplicationContext
             {
                 item.Enabled = allowed;
             }
-        };
+        }
+
+        fanMenu.DropDownOpening += (_, _) => UpdateFanMenuStatus();
 
         void AddFanItem(string name, FanProfile profile)
         {
@@ -144,6 +146,12 @@ public partial class TrayApplication : ApplicationContext
             {
                 try
                 {
+                    if (!AcerWmiManager.IsFanControlAllowed())
+                    {
+                        LogManager.Warn("Fan control is disabled by the active power mode", "Tray");
+                        return;
+                    }
+
                     if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
                     {
                         ScenarioStore.SetSuspended(true);
@@ -151,12 +159,8 @@ public partial class TrayApplication : ApplicationContext
                     }
                     _lastAppliedCpuSpeed = -1;
                     _lastAppliedGpuSpeed = -1;
-
-                    if (!AcerWmiManager.IsFanControlAllowed())
-                    {
-                        LogManager.Warn("Fan control is disabled by the active power mode", "Tray");
-                        return;
-                    }
+                    _cpuRamp.Reset();
+                    _gpuRamp.Reset();
 
                     if (profile == FanProfile.Medium)
                     {
@@ -174,9 +178,11 @@ public partial class TrayApplication : ApplicationContext
                             int gpuTemp = telem.GpuTemp > 0 ? telem.GpuTemp : telem.CpuTemp;
                             int gpuSpd = FanCurveHelper.GetClampedSpeed(gpuCurve, gpuTemp > 0 ? gpuTemp : 50);
 
-                            _lastAppliedCpuSpeed = cpuSpd;
-                            _lastAppliedGpuSpeed = gpuSpd;
-                            await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpd, gpuSpd);
+                            if (await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpd, gpuSpd))
+                            {
+                                _lastAppliedCpuSpeed = cpuSpd;
+                                _lastAppliedGpuSpeed = gpuSpd;
+                            }
                         }
                         else
                         {
@@ -238,7 +244,8 @@ public partial class TrayApplication : ApplicationContext
 
         // Synchronize checkmarks immediately and whenever the menu or submenus open
         SyncMenuCheckedStates();
-        menu.Opening += (s, e) => SyncMenuCheckedStates();
+        UpdateFanMenuStatus();
+        menu.Opening += (s, e) => { SyncMenuCheckedStates(); UpdateFanMenuStatus(); };
         powerMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();
         fanMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();
 

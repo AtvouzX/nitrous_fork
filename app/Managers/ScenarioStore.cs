@@ -86,19 +86,24 @@ public static class ScenarioStore
     {
         var currentMode = (PowerProfile)SettingsManager.GetInt("LastPowerMode", (int)PowerProfile.Performance);
         if (!Enum.IsDefined(currentMode)) currentMode = PowerProfile.Balanced;
+        var dcMode = Helpers.HardwareSafetyPolicy.ResolveProfileWrite(
+            currentMode, onAc: false, batteryPercent: 100, expertMode: false);
         var currentFan = Enum.TryParse(SettingsManager.GetString("LastFanMode", "Auto"), out FanProfile fan)
             ? fan
             : FanProfile.Auto;
+        string curvePreset = currentFan == FanProfile.Medium && SettingsManager.Get("IsCurveModeEnabled", 0) == 1
+            ? SettingsManager.GetString("ActiveFanCurvePreset", "Auto")
+            : "Auto";
 
         var daily = new ScenarioProfile
         {
             Name = "Daily Use",
             AcMode = currentMode,
-            DcMode = currentMode,
+            DcMode = dcMode,
             FanMode = currentFan,
             CustomFanSpeedCpu = SettingsManager.GetInt("CustomFanSpeedCpu", 50),
             CustomFanSpeedGpu = SettingsManager.GetInt("CustomFanSpeedGpu", 50),
-            FanCurvePreset = SettingsManager.GetString("ActiveFanCurvePreset", "Auto"),
+            FanCurvePreset = curvePreset,
             BacklightTimeout = SettingsManager.Get("KeyboardBacklightTimeout", true),
             LightingEffect = ParseEffect(SettingsManager.GetString("KbEffect", "Static")),
             ZoneColors = LoadZoneColors(),
@@ -135,19 +140,25 @@ public static class ScenarioStore
     /// </summary>
     public static void WriteThroughLegacy(ScenarioProfile profile, PowerProfile effectiveMode, bool isAcOnline)
     {
-        SettingsManager.Save("LastPowerMode", (int)effectiveMode);
-        SettingsManager.Save(isAcOnline ? "LastAcPowerMode" : "LastDcPowerMode", (int)effectiveMode);
-        SettingsManager.Save("LastFanMode", profile.FanMode.ToString());
-        SettingsManager.Save("CustomFanSpeedCpu", profile.CustomFanSpeedCpu);
-        SettingsManager.Save("CustomFanSpeedGpu", profile.CustomFanSpeedGpu);
-        SettingsManager.Save("ActiveFanCurvePreset", profile.FanCurvePreset);
-        // A named curve preset means curve mode; "Auto" means fixed/auto fan per FanMode.
-        SettingsManager.Save("IsCurveModeEnabled", profile.FanCurvePreset != "Auto" ? 1 : 0);
-        SettingsManager.Save("KeyboardBacklightTimeout", profile.BacklightTimeout);
-        SettingsManager.Save("KbEffect", profile.LightingEffect.ToString());
-        for (int i = 0; i < profile.ZoneColors.Count && i < 4; i++)
+        bool isCurve = !string.Equals(profile.FanCurvePreset, "Auto", StringComparison.OrdinalIgnoreCase);
+        var effectiveFanMode = isCurve ? FanProfile.Medium : profile.FanMode;
+
+        using (SettingsManager.BeginBatch())
         {
-            SettingsManager.Save($"KbZone{i + 1}", profile.ZoneColors[i]);
+            SettingsManager.Save("LastPowerMode", (int)effectiveMode);
+            SettingsManager.Save(isAcOnline ? "LastAcPowerMode" : "LastDcPowerMode", (int)effectiveMode);
+            AcerWmiManager.SaveTrackedFanMode(effectiveFanMode, isAcOnline);
+            SettingsManager.Save("CustomFanSpeedCpu", profile.CustomFanSpeedCpu);
+            SettingsManager.Save("CustomFanSpeedGpu", profile.CustomFanSpeedGpu);
+            SettingsManager.Save("ActiveFanCurvePreset", profile.FanCurvePreset);
+            // A named curve preset means curve mode; "Auto" means fixed/auto fan per FanMode.
+            SettingsManager.Save("IsCurveModeEnabled", isCurve ? 1 : 0);
+            SettingsManager.Save("KeyboardBacklightTimeout", profile.BacklightTimeout);
+            SettingsManager.Save("KbEffect", profile.LightingEffect.ToString());
+            for (int i = 0; i < profile.ZoneColors.Count && i < 4; i++)
+            {
+                SettingsManager.Save($"KbZone{i + 1}", profile.ZoneColors[i]);
+            }
         }
     }
 

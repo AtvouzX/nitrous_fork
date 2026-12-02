@@ -17,6 +17,79 @@ public static class SettingsManager
     private static readonly Dictionary<string, CacheEntry> _cache = new();
     private const long CacheTtlMs = 5000;
 
+    private static volatile bool _isUiProcess;
+    private static readonly object _batchLock = new();
+    private static int _signalSuppressDepth;
+    private static bool _signalPendingInBatch;
+
+    internal static bool IsUiProcessRole => _isUiProcess;
+
+    internal static void SetProcessRole(bool isUiProcess) => _isUiProcess = isUiProcess;
+
+    internal static string PeerSettingsEventName =>
+        _isUiProcess ? Program.UiToTraySettingsEventName : Program.TrayToUiSettingsEventName;
+
+    internal static IDisposable BeginBatch()
+    {
+        lock (_batchLock)
+        {
+            _signalSuppressDepth++;
+        }
+        return new BatchScope();
+    }
+
+    private sealed class BatchScope : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            bool shouldSignal = false;
+            lock (_batchLock)
+            {
+                if (_signalSuppressDepth > 0) _signalSuppressDepth--;
+                if (_signalSuppressDepth == 0 && _signalPendingInBatch)
+                {
+                    _signalPendingInBatch = false;
+                    shouldSignal = true;
+                }
+            }
+            if (shouldSignal) SignalPeerSettingsChanged();
+        }
+    }
+
+    private static void NotifyPeerIfNotBatched()
+    {
+        lock (_batchLock)
+        {
+            if (_signalSuppressDepth > 0)
+            {
+                _signalPendingInBatch = true;
+                return;
+            }
+        }
+        SignalPeerSettingsChanged();
+    }
+
+    private static void SignalPeerSettingsChanged()
+    {
+        try
+        {
+            if (System.Threading.EventWaitHandle.TryOpenExisting(PeerSettingsEventName, out var syncEvent))
+            {
+                using (syncEvent)
+                {
+                    syncEvent.Set();
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"Failed to signal settings change event: {ex.Message}", "Settings");
+        }
+    }
+
     private readonly record struct CacheEntry(object? Value, long Ticks);
 
     public static void Save(string key, object value)
@@ -26,21 +99,7 @@ public static class SettingsManager
             using RegistryKey regKey = Registry.CurrentUser.CreateSubKey(RegPath);
             regKey.SetValue(key, value);
             SetCached(key, value);
-
-            try
-            {
-                if (System.Threading.EventWaitHandle.TryOpenExisting(Program.SettingsChangedEventName, out var syncEvent))
-                {
-                    using (syncEvent)
-                    {
-                        syncEvent.Set();
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Debug($"Failed to signal settings change event: {ex.Message}", "Settings");
-            }
+            NotifyPeerIfNotBatched();
         }
         catch (UnauthorizedAccessException ex) { LogManager.Warn($"Unauthorized access saving setting '{key}': {ex.Message}", "Settings"); }
         catch (SecurityException ex) { LogManager.Warn($"Security restriction saving setting '{key}': {ex.Message}", "Settings"); }
@@ -54,21 +113,7 @@ public static class SettingsManager
             using RegistryKey? regKey = Registry.CurrentUser.OpenSubKey(RegPath, writable: true);
             regKey?.DeleteValue(key, throwOnMissingValue: false);
             SetCached(key, null);
-
-            try
-            {
-                if (System.Threading.EventWaitHandle.TryOpenExisting(Program.SettingsChangedEventName, out var syncEvent))
-                {
-                    using (syncEvent)
-                    {
-                        syncEvent.Set();
-                    }
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Debug($"Failed to signal settings change event on delete: {ex.Message}", "Settings");
-            }
+            NotifyPeerIfNotBatched();
         }
         catch (UnauthorizedAccessException ex) { LogManager.Warn($"Unauthorized access deleting setting '{key}': {ex.Message}", "Settings"); }
         catch (SecurityException ex) { LogManager.Warn($"Security restriction deleting setting '{key}': {ex.Message}", "Settings"); }

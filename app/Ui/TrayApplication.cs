@@ -104,7 +104,7 @@ public partial class TrayApplication : ApplicationContext
             try
             {
                 _settingsSyncEvent =
-                    new EventWaitHandle(false, EventResetMode.AutoReset, Program.SettingsChangedEventName);
+                    new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
                 _settingsSyncReg = ThreadPool.RegisterWaitForSingleObject(_settingsSyncEvent, (state, timedOut) =>
                 {
                     LogManager.SyncSettings();
@@ -143,27 +143,45 @@ public partial class TrayApplication : ApplicationContext
 
             _ = Task.Run(async () =>
             {
-                // Clean up any legacy IFEO registry entries, dummy System32 files, or AppData scripts
-                NitroKeyManager.PurgeLegacyIfeoIntegration();
-
-                // Initial quick memory trim after JIT compilation
-                await Task.Delay(2000);
-                MemoryHelper.TrimWorkingSet();
-
-                await Task.Delay(6000);
-                ApplyPowerSettings(true);
-                await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "Boot");
-
-                bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
-                if (ShouldApplyBootOc(isOnline))
+                try
                 {
-                    var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
-                        (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance));
-                    await _gpuManager.ApplyProfileOcAsync(bootProfile, isOnline);
-                }
+                    var token = _engineCts.Token;
+                    // Clean up any legacy IFEO registry entries, dummy System32 files, or AppData scripts
+                    NitroKeyManager.PurgeLegacyIfeoIntegration();
 
-                // Final trim after all boot settings are applied
-                MemoryHelper.TrimWorkingSet();
+                    // Initial quick memory trim after JIT compilation
+                    await Task.Delay(2000, token);
+                    MemoryHelper.TrimWorkingSet();
+
+                    await Task.Delay(6000, token);
+                    if (token.IsCancellationRequested || Volatile.Read(ref _cleanedUp) != 0) return;
+
+                    if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
+                    {
+                        await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "Boot");
+                    }
+                    else
+                    {
+                        ApplyPowerSettings(true);
+
+                        bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
+                        if (ShouldApplyBootOc(isOnline))
+                        {
+                            var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
+                                (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance));
+                            await _gpuManager.ApplyProfileOcAsync(bootProfile, isOnline);
+                        }
+                    }
+
+                    // Final trim after all boot settings are applied
+                    MemoryHelper.TrimWorkingSet();
+                }
+                catch (OperationCanceledException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             });
 
             StartBackgroundEngine();
@@ -255,12 +273,18 @@ public partial class TrayApplication : ApplicationContext
     {
         if (e.Mode == PowerModes.StatusChange)
         {
-            int eventId = ++_powerEventId;
+            int eventId = Interlocked.Increment(ref _powerEventId);
             await Task.Delay(3500);
-            if (eventId != _powerEventId) return;
+            if (eventId != Volatile.Read(ref _powerEventId) || Volatile.Read(ref _cleanedUp) != 0) return;
 
-            ApplyPowerSettings(false);
-            await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "PowerChange");
+            if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
+            {
+                await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "PowerChange");
+            }
+            else
+            {
+                ApplyPowerSettings(false);
+            }
 
             // Defer aggressive working set trimming until after OSD display & fade animations finish
             _ = Task.Delay(4000).ContinueWith(_ => MemoryHelper.TrimWorkingSet(), TaskScheduler.Default);
@@ -522,8 +546,12 @@ public partial class TrayApplication : ApplicationContext
         base.Dispose(disposing);
     }
 
+    private int _cleanedUp;
+
     private void CleanupResources()
     {
+        if (Interlocked.Exchange(ref _cleanedUp, 1) != 0) return;
+
         // 0. Synchronously reset fan speeds to Auto before disposing resources
         TriggerExitFanReset();
 
@@ -537,8 +565,11 @@ public partial class TrayApplication : ApplicationContext
         _scenarioDebounceTimer?.Dispose();
         _scenarioDebounceTimer = null;
         ClearSyncState();
-        _appExitTimer?.Dispose();
-        _appExitTimer = null;
+        lock (_syncStateLock)
+        {
+            _appExitTimer?.Dispose();
+            _appExitTimer = null;
+        }
         SystemEvents.SessionSwitch -= OnScenarioSessionSwitch;
         _engineCts.Cancel();
         _nitroHook?.Dispose();
@@ -552,7 +583,9 @@ public partial class TrayApplication : ApplicationContext
         _osd.Dispose();
         _gpuManager.Dispose();
         _engineCts.Dispose();
+        _scenarioApplyGate.Dispose();
         _hotkeys.Dispose();
+        Instance = null;
 
         if (!IsTestHost())
         {

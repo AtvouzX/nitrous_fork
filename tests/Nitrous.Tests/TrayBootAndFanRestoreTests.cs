@@ -140,4 +140,19 @@ public class TrayBootAndFanRestoreTests : IDisposable
             Assert.True(fanTouched, $"AC restore with {fan} fan must touch fan WMI (SetFansAsync).");
         });
     }
+
+    [Fact]
+    public void TrayApplication_DoubleDispose_DoesNotThrowObjectDisposedException()
+    {
+        RunInSta(() =>
+        {
+            var tray = new TrayApplication();
+            var ex = Record.Exception(() =>
+            {
+                tray.Dispose();
+                tray.Dispose();
+            });
+            Assert.Null(ex);
+        });
+    }
 }

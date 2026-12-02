@@ -144,7 +144,7 @@ public partial class TrayApplication : ApplicationContext
                         _ = FanCurveHelper.ObserveAndGetCalibratedMaxRpm(FanCurveHelper.MaxGpuRpmKey, telemetry.GpuRpm);
 
                         int effectiveGpuTemp = telemetry.GpuTemp;
-                        bool gpuAwakeForTooltip = isAutoApplyActive ? _wasGpuAwake : (effectiveGpuTemp > 0);
+                        bool gpuAwakeForTooltip = isAutoApplyActive ? _wasGpuAwake : gpuIsAwake;
                         if (TooltipInputsChanged(telemetry.CpuTemp, effectiveGpuTemp, gpuAwakeForTooltip, _lastTipCpu, _lastTipGpu, _lastTipAwake))
                         {
                             _lastTipCpu = telemetry.CpuTemp;
@@ -223,20 +223,26 @@ public partial class TrayApplication : ApplicationContext
                                 }
                             }
 
-                            // 6. Fire WMI only if changed
+                            // 6. Fire WMI only if changed; only cache speeds when write succeeds
                             if (appliedCpuSpeed != _lastAppliedCpuSpeed || appliedGpuSpeed != _lastAppliedGpuSpeed)
                             {
-                                _lastAppliedCpuSpeed = appliedCpuSpeed;
-                                _lastAppliedGpuSpeed = appliedGpuSpeed;
-                                await AcerWmiManager.SetFansAsync(FanProfile.Medium, appliedCpuSpeed, appliedGpuSpeed);
+                                if (await AcerWmiManager.SetFansAsync(FanProfile.Medium, appliedCpuSpeed, appliedGpuSpeed))
+                                {
+                                    _lastAppliedCpuSpeed = appliedCpuSpeed;
+                                    _lastAppliedGpuSpeed = appliedGpuSpeed;
+                                }
                             }
                         }
                         else if (isCurveActive && !fanControlAllowed)
                         {
                             // Firmware fan table owns the fans; keep the applied-speed cache
-                            // cold so the curve re-applies cleanly once control is handed back.
+                            // and ramp state cold so the curve re-applies cleanly once control is handed back.
                             _lastAppliedCpuSpeed = -1;
                             _lastAppliedGpuSpeed = -1;
+                            _cpuRamp.Reset();
+                            _gpuRamp.Reset();
+                            _cpuDownstepHoldTicks = 0;
+                            _gpuDownstepHoldTicks = 0;
                         }
                     }
 

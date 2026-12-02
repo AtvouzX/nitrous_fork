@@ -55,4 +55,24 @@ public class TrayScenarioApplyPlanTests
         Assert.Equal(ScenarioFanAction.Curve, plan.FanAction);
         Assert.Equal("Custom 1", plan.FanCurvePreset);
     }
+
+    [Fact]
+    public void Plan_OnDcWithTurboDcMode_ClampsToBalanced()
+    {
+        var p = Profile();
+        p.DcMode = PowerProfile.Turbo;
+        var plan = TrayApplication.BuildScenarioApplyPlan(p, isAcOnline: false, turboSupported: true, batteryPercent: 100, expertMode: false);
+        Assert.Equal(PowerProfile.Balanced, plan.EffectiveMode);
+    }
+
+    [Fact]
+    public void Plan_CurvePresetWithAutoFanMode_NormalizesPlanFanModeToMedium()
+    {
+        var p = Profile();
+        p.FanMode = FanProfile.Auto;
+        p.FanCurvePreset = "Gaming";
+        var plan = TrayApplication.BuildScenarioApplyPlan(p, isAcOnline: true, turboSupported: true);
+        Assert.Equal(ScenarioFanAction.Curve, plan.FanAction);
+        Assert.Equal(FanProfile.Medium, plan.FanMode);
+    }
 }

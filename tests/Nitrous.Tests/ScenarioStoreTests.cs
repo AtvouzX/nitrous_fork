@@ -12,6 +12,10 @@ public class ScenarioStoreTests : IDisposable
     [
         ScenarioStore.ProfilesKey, ScenarioStore.ActiveIdKey, ScenarioStore.SelectedIdKey,
         ScenarioStore.ApplyRequestKey, ScenarioStore.EnabledKey, ScenarioStore.SuspendedKey,
+        "LastPowerMode", "LastAcPowerMode", "LastDcPowerMode", "LastFanMode",
+        "LastAcFanMode", "LastDcFanMode", "FanModeSuspended", "FanModeSuspendedAc", "FanModeSuspendedDc",
+        "CustomFanSpeedCpu", "CustomFanSpeedGpu", "ActiveFanCurvePreset", "IsCurveModeEnabled",
+        "KeyboardBacklightTimeout", "KbEffect", "KbZone1", "KbZone2", "KbZone3", "KbZone4",
     ];
 
     private readonly Dictionary<string, object?> _backup = new();
@@ -124,5 +128,24 @@ public class ScenarioStoreTests : IDisposable
         int second = ScenarioStore.RequestApply();
         Assert.Equal(first + 1, second);
         Assert.Equal(second, ScenarioStore.GetApplyRequest());
+    }
+
+    [Fact]
+    public void WriteThroughLegacy_CurvePresetWithAutoFanMode_WritesMediumAndSavesTrackedFanMode()
+    {
+        var p = new ScenarioProfile
+        {
+            Name = "Curve",
+            FanMode = FanProfile.Auto,
+            FanCurvePreset = "Gaming",
+        };
+        SettingsManager.Save("FanModeSuspended", 1);
+
+        ScenarioStore.WriteThroughLegacy(p, PowerProfile.Balanced, isAcOnline: true);
+
+        Assert.Equal(FanProfile.Medium.ToString(), SettingsManager.GetString("LastFanMode", "Auto"));
+        Assert.Equal(FanProfile.Medium.ToString(), SettingsManager.GetString("LastAcFanMode", "Auto"));
+        Assert.Equal(0, SettingsManager.GetInt("FanModeSuspended", 1));
+        Assert.Equal(1, SettingsManager.GetInt("IsCurveModeEnabled", 0));
     }
 }

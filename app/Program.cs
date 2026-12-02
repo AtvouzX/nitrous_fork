@@ -17,7 +17,8 @@ static class Program
 
     public const string DashboardMutexName = @"Local\Nitrous_Dashboard_SingleInstance_Mutex";
     public const string DashboardEventName = @"Local\Nitrous_ShowDashboard_Event";
-    public const string SettingsChangedEventName = @"Local\Nitrous_SettingsChanged_Event";
+    public const string UiToTraySettingsEventName = @"Local\Nitrous_UiToTray_Settings_Event";
+    public const string TrayToUiSettingsEventName = @"Local\Nitrous_TrayToUi_Settings_Event";
 
 
     [STAThread]
@@ -80,6 +81,7 @@ static class Program
         if ((args.Length > 0 && (args[0] == "--ui" || Array.Exists(args, a => a == "--ui"))) || isIfeoLaunch)
         {
             LogManager.Initialize(isUiProcess: true, forceDebug: isDebugArg ? true : null);
+            SettingsManager.SetProcessRole(isUiProcess: true);
             EnsureTrayRunning();
 
             // Strictly enforce single-instance Dashboard UI via named mutex
@@ -94,8 +96,8 @@ static class Program
             // Create named event to listen for subsequent activation signals (e.g. repeated Nitro button presses)
             using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DashboardEventName);
 
-            // Create named event to listen for settings sync signals
-            using var syncEvent = new EventWaitHandle(false, EventResetMode.AutoReset, SettingsChangedEventName);
+            // Create named event to listen for settings sync signals from Tray
+            using var syncEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TrayToUiSettingsEventName);
 
             // Enforce software rendering for WPF UI to ensure the dashboard process NEVER
             // creates Direct3D devices on the discrete NVIDIA GPU or prevents D3Cold sleep.
@@ -150,6 +152,7 @@ static class Program
 
         // 2. BACKGROUND ENGINE MODE: Runs purely in the system tray
         LogManager.Initialize(isUiProcess: false, forceDebug: isDebugArg ? true : null);
+        SettingsManager.SetProcessRole(isUiProcess: false);
 
         AppDomain.CurrentDomain.ProcessExit += (s, e) =>
         {
@@ -342,7 +345,8 @@ static class Program
 
     private static void EnsureTrayRunning()
     {
-        bool trayRunning = Mutex.TryOpenExisting(AppMutexName, out _);
+        bool trayRunning = Mutex.TryOpenExisting(AppMutexName, out var existingTrayMutex);
+        existingTrayMutex?.Dispose();
         if (!trayRunning)
         {
             try
