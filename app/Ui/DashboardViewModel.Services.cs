@@ -16,6 +16,8 @@ namespace Nitrous.Ui;
 
 public partial class DashboardViewModel
 {
+    private bool _isOperatingServices;
+
     private string _acerServicesStatusText = "Scanning...";
 
     public string AcerServicesStatusText
@@ -144,25 +146,54 @@ public partial class DashboardViewModel
 
         ToggleAcerServicesCommand = new RelayCommand(async _ =>
         {
-            AcerServicesActionText = "PLEASE WAIT...";
-            var summary = AcerServiceManager.GetServiceSummary();
-            if (summary.RunningCount > 0)
+            if (_isOperatingServices) return;
+            _isOperatingServices = true;
+            try
             {
-                await AcerServiceManager.StopAndDisableAllAsync();
+                var summary = await Task.Run(AcerServiceManager.GetServiceSummary);
+                if (summary.TotalFound == 0)
+                {
+                    AcerServicesActionText = "N/A";
+                    return;
+                }
+
+                AcerServicesActionText = "PLEASE WAIT...";
+                if (summary.RunningCount > 0)
+                {
+                    await AcerServiceManager.StopAndDisableAllAsync();
+                }
+                else
+                {
+                    await AcerServiceManager.RestoreAndStartAllAsync();
+                }
+                await RefreshAcerServicesAsync();
             }
-            else
+            catch (Exception ex)
             {
-                await AcerServiceManager.RestoreAndStartAllAsync();
+                LogManager.Warn($"Toggle Acer services failed: {ex.Message}", "DashboardVM");
             }
-            _ = RefreshAcerServicesAsync();
+            finally
+            {
+                _isOperatingServices = false;
+            }
         });
 
         KillAcerServiceCommand = new RelayCommand(async param =>
         {
-            if (param is string serviceName)
+            if (_isOperatingServices || param is not string serviceName) return;
+            _isOperatingServices = true;
+            try
             {
                 await AcerServiceManager.StopAndDisableSingleAsync(serviceName);
-                _ = RefreshAcerServicesAsync();
+                await RefreshAcerServicesAsync();
+            }
+            catch (Exception ex)
+            {
+                LogManager.Warn($"Stop Acer service '{serviceName}' failed: {ex.Message}", "DashboardVM");
+            }
+            finally
+            {
+                _isOperatingServices = false;
             }
         });
 

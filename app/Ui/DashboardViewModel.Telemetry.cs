@@ -509,6 +509,8 @@ public partial class DashboardViewModel
 
     private bool _wasGpuAwake;
     private int _gpuSleepHoldTicks;
+    private bool _isGpuUiAsleep;
+    private int _pollingGeneration;
     internal int GpuSleepHoldTicks => _gpuSleepHoldTicks;
 
     private PowerProfile? _cachedProfile;

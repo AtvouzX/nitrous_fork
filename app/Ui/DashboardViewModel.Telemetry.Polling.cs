@@ -16,15 +16,17 @@ public partial class DashboardViewModel
 {
     private void StartTelemetryPolling()
     {
-        _pollingCts?.Cancel();
-        _pollingCts = new CancellationTokenSource();
-        var token = _pollingCts.Token;
+        PausePolling();
+        var cts = new CancellationTokenSource();
+        _pollingCts = cts;
+        var token = cts.Token;
+        int generation = Interlocked.Increment(ref _pollingGeneration);
 
         // Offload the loop entirely to a background ThreadPool thread
         Task.Run(async () =>
         {
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1.5));
-            while (!token.IsCancellationRequested)
+            while (!token.IsCancellationRequested && generation == Volatile.Read(ref _pollingGeneration))
             {
                 try
                 {
@@ -65,7 +67,7 @@ public partial class DashboardViewModel
 
                     NvidiaGpuManager.GpuTelemetry? smi = null;
 
-                    if (gpuIsAwake)
+                    if (newWasAwake)
                     {
                         try
                         {
@@ -77,12 +79,12 @@ public partial class DashboardViewModel
                         }
                     }
 
-                    if (token.IsCancellationRequested) break;
+                    if (token.IsCancellationRequested || generation != Volatile.Read(ref _pollingGeneration)) break;
 
                     // UI Work: Marshal formatting and ObservableCollection updates to Dispatcher
                     _ = Application.Current?.Dispatcher.InvokeAsync(() =>
                     {
-                        if (token.IsCancellationRequested) return;
+                        if (token.IsCancellationRequested || generation != Volatile.Read(ref _pollingGeneration)) return;
 
                         // 0. Update Battery Telemetry
                         UpdateBatteryBadge(batteryState);
@@ -193,30 +195,35 @@ public partial class DashboardViewModel
                         });
 
                         bool isSmiValid = smi?.IsDisplayable == true;
+                        bool isSmiSleepSentinel = string.Equals(smi?.PState, "Sleep", StringComparison.Ordinal);
+                        bool showAwake = newWasAwake && !isSmiSleepSentinel;
 
-                        if (isSmiValid)
+                        if (isSmiValid && showAwake)
                         {
+                            _isGpuUiAsleep = false;
                             GpuGraphOpacity = 1.0;
                             GpuUsageText = $"{smi!.GpuLoad}%";
                             int gpuTemp = smi.CoreTemp > 0 ? smi.CoreTemp : telemetry.GpuTemp;
                             _gpuHistory.Add(new TelemetryPoint
                                 { Timestamp = now, Temp = gpuTemp, Usage = smi.GpuLoad });
                         }
-                        else if (newWasAwake)
+                        else if (showAwake)
                         {
                             // Holding through a transient drop: keep last good sample, draw no zero.
+                            _isGpuUiAsleep = false;
                             GpuGraphOpacity = 1.0;
                         }
                         else
                         {
-                            // GPU is confirmed in D3/D3Cold sleep after sustained hysteresis cycles
+                            // GPU is confirmed in D3/D3Cold sleep or in battery teardown backoff
+                            _isGpuUiAsleep = true;
                             ClearDeepTelemetryUI();
                             GpuGraphOpacity = 0.3;
                             GpuUsageText = "SLEEP";
                             _gpuHistory.Add(new TelemetryPoint { Timestamp = now, Temp = 0, Usage = 0 });
                         }
 
-                        GpuSleepOverlayVisibility = newWasAwake
+                        GpuSleepOverlayVisibility = showAwake
                             ? Visibility.Collapsed
                             : Visibility.Visible;
 

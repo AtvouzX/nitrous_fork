@@ -69,6 +69,9 @@ public partial class DashboardViewModel
                 OnPropertyChanged(nameof(IsFanControlEnabled));
                 OnPropertyChanged(nameof(FanLockVisibility));
                 OnPropertyChanged(nameof(FanLockText));
+                OnPropertyChanged(nameof(IsManualSliderEnabled));
+                OnPropertyChanged(nameof(FanReadViewVisibility));
+                OnPropertyChanged(nameof(FanWriteViewVisibility));
                 OnPropertyChanged(nameof(IsEcoSelected));
                 OnPropertyChanged(nameof(IsQuietSelected));
             }
@@ -175,11 +178,10 @@ public partial class DashboardViewModel
     /// Quiet mode must read as Eco instead of leaving the rail with no selection.
     /// </summary>
     public bool IsEcoSelected =>
-        _activePowerProfile == PowerProfile.Eco ||
-        (_activePowerProfile == PowerProfile.Quiet && _isEcoModeAvailable);
+        _isEcoModeAvailable && (_activePowerProfile == PowerProfile.Eco || _activePowerProfile == PowerProfile.Quiet);
 
     public bool IsQuietSelected =>
-        _activePowerProfile == PowerProfile.Quiet && !_isEcoModeAvailable;
+        !_isEcoModeAvailable && (_activePowerProfile == PowerProfile.Quiet || _activePowerProfile == PowerProfile.Eco);
 
     public string EcoTooltip =>
         "Maximum battery saving. Processor capped at 70%, fans quiet. Battery only.";
@@ -258,7 +260,7 @@ public partial class DashboardViewModel
         }
     }
 
-    public bool IsManualSliderEnabled => IsCustomFanEnabled && !IsCurveModeEnabled;
+    public bool IsManualSliderEnabled => IsCustomFanEnabled && !IsCurveModeEnabled && !IsFanControlLocked;
     public string CustomFanHeaderText => IsCurveModeEnabled ? "CUSTOM FANS · CURVE" : "CUSTOM FANS · FIXED";
     public string CustomFanHeaderColor => IsCurveModeEnabled ? "#FFFFFF" : "#FFFFFF";
     public string FanModeSubtext => IsCurveModeEnabled ? "CURVE ACTIVE" : "MANUAL (FIXED)";
@@ -275,9 +277,10 @@ public partial class DashboardViewModel
         get => _cpuFanSpeed;
         set
         {
-            if (SetProperty(ref _cpuFanSpeed, value))
+            int clamped = Math.Clamp(value, 0, 100);
+            if (SetProperty(ref _cpuFanSpeed, clamped))
             {
-                if (IsUnifiedFans) GpuFanSpeed = value;
+                if (IsUnifiedFans) GpuFanSpeed = clamped;
                 TriggerFanSave();
             }
         }
@@ -290,9 +293,10 @@ public partial class DashboardViewModel
         get => _gpuFanSpeed;
         set
         {
-            if (SetProperty(ref _gpuFanSpeed, value))
+            int clamped = Math.Clamp(value, 0, 100);
+            if (SetProperty(ref _gpuFanSpeed, clamped))
             {
-                if (IsUnifiedFans) CpuFanSpeed = value;
+                if (IsUnifiedFans) CpuFanSpeed = clamped;
                 TriggerFanSave();
             }
         }
@@ -469,13 +473,16 @@ public partial class DashboardViewModel
     public ICommand SetFanCommand { get; private set; } = null!;
     public ICommand SetRefreshCommand { get; private set; } = null!;
 
+    private bool _isSettingPower;
+
     private void InitializeFansAndProfiles()
     {
-        _cpuFanSpeed = SettingsManager.Get("CustomFanSpeedCpu", 50);
-        _gpuFanSpeed = SettingsManager.Get("CustomFanSpeedGpu", 50);
+        _cpuFanSpeed = Math.Clamp(SettingsManager.Get("CustomFanSpeedCpu", 50), 0, 100);
+        _gpuFanSpeed = Math.Clamp(SettingsManager.Get("CustomFanSpeedGpu", 50), 0, 100);
+        _isUnifiedFans = SettingsManager.Get("UnifiedFans", 0) == 1;
+        if (_isUnifiedFans) _gpuFanSpeed = _cpuFanSpeed;
         _cpuFanPercentage = _cpuFanSpeed;
         _gpuFanPercentage = _gpuFanSpeed;
-        _isUnifiedFans = SettingsManager.Get("UnifiedFans", 0) == 1;
         _isCurveModeEnabled = SettingsManager.Get("IsCurveModeEnabled", 0) == 1;
         _manageCpuPower = SettingsManager.Get("ManageCpuPower", 0) == 1;
         _activeRefreshProfile = (RefreshProfile)SettingsManager.Get("RefreshMode", (int)RefreshProfile.Auto);
@@ -491,10 +498,13 @@ public partial class DashboardViewModel
 
         SetPowerCommand = new RelayCommand(async param =>
         {
+            if (_isSettingPower) return;
             if (Enum.TryParse(param?.ToString(), out PowerProfile mode))
             {
+                _isSettingPower = true;
                 try
                 {
+                    _userMutatedPowerOrGpu = true;
                     // The firmware refuses these modes on battery (and below the charge
                     // floor). Resolve first so the UI never shows a mode that did not land.
                     var resolved = AcerWmiManager.ResolvePowerProfileRequest(mode);
@@ -546,6 +556,10 @@ public partial class DashboardViewModel
                 catch (Exception ex)
                 {
                     LogManager.Warn($"Failed to set power mode: {ex.Message}", "DashboardVM");
+                }
+                finally
+                {
+                    _isSettingPower = false;
                 }
             }
         });

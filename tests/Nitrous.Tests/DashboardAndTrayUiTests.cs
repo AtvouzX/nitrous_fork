@@ -414,6 +414,32 @@ public class DashboardAndTrayUiTests
     }
 
     [Fact]
+    public void DashboardViewModel_EcoOnAc_RemapsToQuietSelectedAndClearsEco()
+    {
+        RunInSta(() =>
+        {
+            AcerWmiManager.SetPowerStateReaderForTesting(() => (true, 100));
+            var vm = new DashboardViewModel();
+            try
+            {
+                vm.IsEcoSupported = true;
+                vm.RefreshPowerModeAvailability();
+                vm.ActivePowerProfile = PowerProfile.Eco;
+
+                Assert.False(vm.IsEcoModeAvailable);
+                Assert.True(vm.IsQuietVisible);
+                Assert.True(vm.IsQuietSelected);
+                Assert.False(vm.IsEcoSelected);
+            }
+            finally
+            {
+                AcerWmiManager.SetPowerStateReaderForTesting(null);
+                vm.Dispose();
+            }
+        });
+    }
+
+    [Fact]
     public void DashboardViewModel_SetRefreshCommand_UpdatesActiveRefreshProfile()
     {
         RunInSta(() =>
@@ -978,9 +1004,11 @@ public class DashboardAndTrayUiTests
     {
         RunInSta(() =>
         {
+            int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
             int originalCpu = SettingsManager.Get("CustomFanSpeedCpu", 50);
             int originalGpu = SettingsManager.Get("CustomFanSpeedGpu", 50);
             int originalUnified = SettingsManager.Get("UnifiedFans", 0);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
             var vm = new DashboardViewModel();
             try
             {
@@ -990,21 +1018,32 @@ public class DashboardAndTrayUiTests
                 Assert.True(vm.IsCustomFanEnabled);
                 Assert.True(vm.IsManualSliderEnabled);
 
+                // Locked power mode disables manual sliders even when Medium is active
+                vm.ActivePowerProfile = PowerProfile.Quiet;
+                Assert.False(vm.IsManualSliderEnabled);
+                vm.ActivePowerProfile = PowerProfile.Performance;
+                Assert.True(vm.IsManualSliderEnabled);
+
                 vm.SyncActiveFanMode(FanProfile.Auto);
                 Assert.True(vm.IsAutoFanMode);
                 Assert.False(vm.IsCustomFanMode);
                 Assert.False(vm.IsCustomFanEnabled);
                 Assert.False(vm.IsManualSliderEnabled);
 
-                // CPU and GPU sliders are independent manual channels unless linked.
+                // CPU and GPU sliders are independent manual channels unless linked, and clamped 0..100.
                 vm.IsUnifiedFans = false;
                 vm.CpuFanSpeed = 40;
                 vm.GpuFanSpeed = 70;
                 Assert.Equal(40, vm.CpuFanSpeed);
                 Assert.Equal(70, vm.GpuFanSpeed);
+                vm.CpuFanSpeed = 150;
+                vm.GpuFanSpeed = -10;
+                Assert.Equal(100, vm.CpuFanSpeed);
+                Assert.Equal(0, vm.GpuFanSpeed);
             }
             finally
             {
+                SettingsManager.Save("LastPowerMode", origPower);
                 SettingsManager.Save("CustomFanSpeedCpu", originalCpu);
                 SettingsManager.Save("CustomFanSpeedGpu", originalGpu);
                 SettingsManager.Save("UnifiedFans", originalUnified);
@@ -1553,20 +1592,100 @@ public class DashboardAndTrayUiTests
     [Fact]
     public void DashboardViewModel_ResetGpuClocks_ShowsResetConfirmationAlert()
     {
-        RunInSta(() =>
+        int origVendor = SettingsManager.GetInt(VendorGpuOcDefaults.ToggleSettingKey, 0);
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origCore = SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", 0);
+        int origMem = SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", 0);
+        string origSrc = SettingsManager.GetString(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), "Stock");
+        try
         {
-            using var vm = new DashboardViewModel();
-            vm.GpuCoreOffset = 100;
-            vm.GpuMemoryOffset = 200;
+            SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, 0);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
 
-            // Trigger reset
-            vm.ResetGpuClocksCommand.Execute(null);
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.GpuCoreOffset = 100;
+                vm.GpuMemoryOffset = 200;
 
-            // Reset alert must be displayed
-            Assert.Equal(Visibility.Visible, vm.GpuAlertVisibility);
-            Assert.Equal("Clocks Reset to Stock", vm.GpuAlertTitle);
-            Assert.Contains("0 MHz", vm.GpuAlertMessage);
-        });
+                // Trigger reset
+                vm.ResetGpuClocksCommand.Execute(null);
+
+                // Reset alert must be displayed
+                Assert.Equal(Visibility.Visible, vm.GpuAlertVisibility);
+                Assert.Equal("Clocks Reset to Stock", vm.GpuAlertTitle);
+                Assert.Contains("0 MHz", vm.GpuAlertMessage);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, origVendor);
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", origCore);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", origMem);
+            SettingsManager.Save(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), origSrc);
+        }
+    }
+
+    [Fact]
+    public void DashboardViewModel_ApplyGpuClocks_OutOfRangeDoesNotSaveToRegistry()
+    {
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origCore = SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", 0);
+        int origMem = SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", 0);
+        try
+        {
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", 25);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", 50);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.GpuCoreOffset = NvidiaGpuManager.MaxCoreOffset + 50;
+                vm.GpuMemoryOffset = 100;
+
+                vm.ApplyGpuClocksCommand.Execute(null);
+
+                Assert.Equal("INVALID", vm.ApplyBtnText);
+                Assert.Equal(25, SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", -1));
+                Assert.Equal(50, SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", -1));
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", origCore);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", origMem);
+        }
+    }
+
+    [Fact]
+    public void SettingsPageView_ExpertModeToggle_ImmediatelyNotifiesDashboardViewModel()
+    {
+        int origExpert = SettingsManager.Get("ExpertMode", 0);
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        try
+        {
+            SettingsManager.Save("ExpertMode", 0);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Quiet);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                Assert.True(vm.IsFanControlLocked);
+
+                var view = new SettingsPageView { DataContext = vm };
+                view.TogExpertMode.IsChecked = true;
+
+                Assert.False(vm.IsFanControlLocked);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("ExpertMode", origExpert);
+            SettingsManager.Save("LastPowerMode", origPower);
+        }
     }
 
     [Fact]
@@ -1826,6 +1945,25 @@ public class DashboardAndTrayUiTests
     }
 
     [Fact]
+    public void DashboardViewModel_ResumePolling_WhenGpuWakesFromUppercaseSleep_ClearsSleepText()
+    {
+        RunInSta(() =>
+        {
+            using var vm = new DashboardViewModel();
+            vm.GpuSleepOverlayVisibility = Visibility.Visible;
+            vm.GpuUsageText = "SLEEP";
+            vm.GpuGraphOpacity = 0.3;
+
+            vm.ResumePollingInternal(isGpuAwakeOverride: true);
+
+            Assert.Equal(Visibility.Collapsed, vm.GpuSleepOverlayVisibility);
+            Assert.Equal("--%", vm.GpuUsageText);
+            Assert.Equal(1.0, vm.GpuGraphOpacity);
+            Assert.True(vm.IsPollingActive);
+        });
+    }
+
+    [Fact]
     public void Dashboard_ChamferedShell_InitializesWithChamferClipAndPaletteTokens()
     {
         RunInSta(() =>
@@ -1937,6 +2075,8 @@ public class DashboardAndTrayUiTests
     {
         RunInSta(() =>
         {
+            int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
             var window = new NitrousDashboard();
             try
             {
@@ -1953,8 +2093,37 @@ public class DashboardAndTrayUiTests
             finally
             {
                 window.Close();
+                SettingsManager.Save("LastPowerMode", origPower);
             }
         });
+    }
+
+    [Fact]
+    public void DashboardViewModel_UnifiedFansOnLoad_ReconcilesGpuToCpuSpeed()
+    {
+        int origUnified = SettingsManager.Get("UnifiedFans", 0);
+        int origCpu = SettingsManager.Get("CustomFanSpeedCpu", 50);
+        int origGpu = SettingsManager.Get("CustomFanSpeedGpu", 50);
+        try
+        {
+            SettingsManager.Save("UnifiedFans", 1);
+            SettingsManager.Save("CustomFanSpeedCpu", 72);
+            SettingsManager.Save("CustomFanSpeedGpu", 33);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                Assert.True(vm.IsUnifiedFans);
+                Assert.Equal(72, vm.CpuFanSpeed);
+                Assert.Equal(72, vm.GpuFanSpeed);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("UnifiedFans", origUnified);
+            SettingsManager.Save("CustomFanSpeedCpu", origCpu);
+            SettingsManager.Save("CustomFanSpeedGpu", origGpu);
+        }
     }
 
     [Fact]

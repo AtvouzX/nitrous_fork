@@ -12,8 +12,10 @@ namespace Nitrous.Ui;
 
 public partial class NitrousDashboard : Window
 {
-    private bool _isDialogOpen = false;
+    private readonly System.Threading.CancellationTokenSource _windowCts = new();
     private long _lastActivationTick = Environment.TickCount64;
+    private bool IsCompanionDialogOpen =>
+        (_activeScenarioWindow?.IsLoaded == true) || (_activeCurveWindow?.IsLoaded == true);
 
     public System.Windows.Controls.RadioButton BtnPowerEco => DashPage.BtnPowerEco;
     public System.Windows.Controls.RadioButton BtnPowerQuiet => DashPage.BtnPowerQuiet;
@@ -97,18 +99,26 @@ public partial class NitrousDashboard : Window
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
+        DisplayManager.InvalidateRefreshRateCache();
         Dispatcher.InvokeAsync(() => DockToTaskbarCorner(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
-    private void OnPowerStateChanged(object sender, PowerModeChangedEventArgs e)
+    private async void OnPowerStateChanged(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.StatusChange)
         {
             // Update UI quickly for the Power Pill (AC/Battery state)
-            System.Threading.Tasks.Task.Delay(1500).ContinueWith(_ =>
+            try
             {
-                Dispatcher.Invoke(() => RefreshDashboardState());
-            });
+                await System.Threading.Tasks.Task.Delay(1500, _windowCts.Token);
+                if (!_windowCts.IsCancellationRequested)
+                {
+                    Dispatcher.Invoke(RefreshDashboardState);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
     }
 
@@ -390,7 +400,7 @@ public partial class NitrousDashboard : Window
 
     private void Window_Deactivated(object sender, EventArgs e)
     {
-        if (this.Topmost || _isDialogOpen) return;
+        if (this.Topmost || IsCompanionDialogOpen) return;
 
         // Grace period: ignore transient deactivation during process startup or companion IFEO execution
         if (Environment.TickCount64 - _lastActivationTick < 1500) return;
@@ -445,33 +455,52 @@ public partial class NitrousDashboard : Window
         {
             _activeCurveWindow.Activate();
         }
+        if (_activeScenarioWindow != null && _activeScenarioWindow.IsLoaded)
+        {
+            _activeScenarioWindow.Activate();
+        }
 
         CheckForPowerModeDrift();
         RefreshDashboardState();
     }
 
     /// <summary>
-    /// Keeps the fan rail in step with the view model. Switching into a mode whose
-    /// firmware fan table owns the fans drops the rail back to Auto, so the UI never
-    /// claims manual control the EC refuses.
+    /// Keeps the power, fan, and refresh rails in step with the view model.
     /// </summary>
     private void OnDashboardViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(DashboardViewModel.IsAutoFanMode) ||
-            DataContext is not DashboardViewModel vm)
-        {
-            return;
-        }
+        if (DataContext is not DashboardViewModel vm) return;
 
-        BtnFanAuto.IsChecked = vm.IsAutoFanMode;
-        BtnFanMax.IsChecked = vm.IsMaxFanMode;
-        BtnFanCustom.IsChecked = vm.IsCustomFanMode;
+        switch (e.PropertyName)
+        {
+            case nameof(DashboardViewModel.IsAutoFanMode):
+                BtnFanAuto.IsChecked = vm.IsAutoFanMode;
+                BtnFanMax.IsChecked = vm.IsMaxFanMode;
+                BtnFanCustom.IsChecked = vm.IsCustomFanMode;
+                break;
+            case nameof(DashboardViewModel.ActivePowerProfile):
+            case nameof(DashboardViewModel.IsEcoSelected):
+            case nameof(DashboardViewModel.IsQuietSelected):
+                BtnPowerEco.IsChecked = vm.IsEcoSelected;
+                BtnPowerQuiet.IsChecked = vm.IsQuietSelected;
+                BtnPowerBal.IsChecked = vm.ActivePowerProfile == PowerProfile.Balanced;
+                BtnPowerPerf.IsChecked = vm.ActivePowerProfile == PowerProfile.Performance;
+                BtnPowerTurbo.IsChecked = vm.ActivePowerProfile == PowerProfile.Turbo;
+                break;
+            case nameof(DashboardViewModel.ActiveRefreshProfile):
+                BtnRefreshAuto.IsChecked = vm.ActiveRefreshProfile == RefreshProfile.Auto;
+                BtnRefresh60.IsChecked = vm.ActiveRefreshProfile == RefreshProfile.Hz60;
+                BtnRefreshMax.IsChecked = vm.ActiveRefreshProfile == RefreshProfile.MaxHz;
+                break;
+        }
     }
 
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
         LogManager.Info("Dashboard window closed; disposing resources.", "UI");
+        _windowCts.Cancel();
+        _windowCts.Dispose();
         SystemEvents.PowerModeChanged -= OnPowerStateChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         SettingsManager.Save("IsPinned", this.Topmost);
@@ -495,8 +524,7 @@ public partial class NitrousDashboard : Window
             WindowStartupLocation = WindowStartupLocation.Manual
         };
         PositionCompanionWindow(_activeScenarioWindow);
-        _activeScenarioWindow.Closed += (_, _) => { _activeScenarioWindow = null; _isDialogOpen = false; };
-        _isDialogOpen = true;
+        _activeScenarioWindow.Closed += (_, _) => _activeScenarioWindow = null;
         _activeScenarioWindow.Show();
     }
 
@@ -557,10 +585,8 @@ public partial class NitrousDashboard : Window
 
         PositionCompanionWindow(_activeCurveWindow);
 
-        // Attach an event to clear the flag when the window closes
-        _activeCurveWindow.Closed += (s, args) => _isDialogOpen = false;
-
-        _isDialogOpen = true;
+        // Clear reference when the window closes
+        _activeCurveWindow.Closed += (_, _) => _activeCurveWindow = null;
         _activeCurveWindow.Show();
     }
 }

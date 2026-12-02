@@ -90,20 +90,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool _isNitroKeyIntegrated;
-
-    public bool IsNitroKeyIntegrated
-    {
-        get => _isNitroKeyIntegrated;
-        set
-        {
-            if (SetProperty(ref _isNitroKeyIntegrated, value))
-            {
-                NitroKeyManager.SetIntegration(value, Environment.ProcessPath ?? "");
-                SettingsManager.Save("NitroKeyIntegrated", value ? 1 : 0);
-            }
-        }
-    }
+    private volatile bool _disposed;
+    private volatile bool _userMutatedPowerOrGpu;
+    private readonly CancellationTokenSource _lifecycleCts = new();
 
     public DashboardViewModel() : this(new NvidiaGpuManager())
     {
@@ -172,13 +161,15 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
         if (!IsTestHost())
         {
+            var startupToken = _lifecycleCts.Token;
             Task.Run(() =>
             {
+                if (startupToken.IsCancellationRequested || _disposed) return;
+
                 var actualMode = AcerWmiManager.GetActivePowerMode();
                 bool isTurbo = AcerWmiManager.IsTurboModeSupported();
                 bool isEco = AcerWmiManager.IsEcoModeSupported();
                 bool isTaskEnabled = StartupManager.CheckStartupTask();
-                bool isNitroKeyEnabled = false;
 
                 int core = 0, memory = 0;
                 bool hasClocks = false;
@@ -195,10 +186,14 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                     hasClocks = true;
                 }
 
+                if (startupToken.IsCancellationRequested || _disposed) return;
+
                 // Push fast results back to the UI thread asynchronously
                 Application.Current?.Dispatcher.InvokeAsync(() =>
                 {
-                    if (actualMode.HasValue)
+                    if (startupToken.IsCancellationRequested || _disposed) return;
+
+                    if (!_userMutatedPowerOrGpu && actualMode.HasValue)
                     {
                         ActivePowerProfile = actualMode.Value;
                     }
@@ -215,40 +210,50 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                         SettingsManager.Save("IsEcoSupported", isEco ? 1 : 0);
                     }
 
-                    if (!isTurbo && ActivePowerProfile == PowerProfile.Turbo)
+                    if (!_userMutatedPowerOrGpu)
                     {
-                        ActivePowerProfile = PowerProfile.Performance;
-                    }
+                        if (!isTurbo && ActivePowerProfile == PowerProfile.Turbo)
+                        {
+                            ActivePowerProfile = PowerProfile.Performance;
+                        }
 
-                    if (!isEco && ActivePowerProfile == PowerProfile.Eco)
-                    {
-                        ActivePowerProfile = PowerProfile.Balanced;
+                        if (!isEco && ActivePowerProfile == PowerProfile.Eco)
+                        {
+                            ActivePowerProfile = PowerProfile.Balanced;
+                        }
                     }
 
                     _runOnStartup = isTaskEnabled;
                     OnPropertyChanged(nameof(RunOnStartup));
 
-                    _isNitroKeyIntegrated = isNitroKeyEnabled;
-                    OnPropertyChanged(nameof(IsNitroKeyIntegrated));
-
-                    if (hasClocks)
+                    if (!_userMutatedPowerOrGpu && hasClocks)
                     {
                         GpuCoreOffset = _gpuManager.ClampCoreOffset(core);
                         GpuMemoryOffset = _gpuManager.ClampMemoryOffset(memory);
                     }
                 });
 
+                if (startupToken.IsCancellationRequested || _disposed) return;
+
                 try
                 {
                     // Use 'Processor Information' and '% Processor Utility' to match Task Manager.
                     // This is notoriously slow on first access and must NOT be on the UI thread!
-                    _cpuUsageCounter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
+                    var counter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
+                    if (_disposed || startupToken.IsCancellationRequested)
+                    {
+                        counter.Dispose();
+                    }
+                    else
+                    {
+                        _cpuUsageCounter = counter;
+                    }
                 }
                 catch (Exception ex)
                 {
                     LogManager.Debug($"PerformanceCounter init failed: {ex.Message}", "DashboardVM");
                 }
-            });
+            }, startupToken);
         }
 
         StartTelemetryPolling();
@@ -261,12 +266,14 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         _gpuSleepHoldTicks = 0;
         if (isAwake)
         {
+            _isGpuUiAsleep = false;
             _gpuSleepOverlayVisibility = Visibility.Collapsed;
             _gpuUsageText = "--%";
             _gpuGraphOpacity = 1.0;
         }
         else
         {
+            _isGpuUiAsleep = true;
             _gpuSleepOverlayVisibility = Visibility.Visible;
             _gpuUsageText = "Sleep";
             _gpuGraphOpacity = 0.3;
@@ -276,16 +283,25 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     public void PausePolling()
     {
-        _pollingCts?.Cancel();
+        var oldCts = Interlocked.Exchange(ref _pollingCts, null);
+        if (oldCts != null)
+        {
+            try { oldCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            oldCts.Dispose();
+        }
     }
 
-    public void ResumePolling()
+    public void ResumePolling() => ResumePollingInternal(null);
+
+    internal void ResumePollingInternal(bool? isGpuAwakeOverride)
     {
-        bool isGpuAwake = !IsTestHost() && NvidiaGpuManager.IsGpuAwake();
+        bool isGpuAwake = isGpuAwakeOverride ?? (!IsTestHost() && NvidiaGpuManager.IsGpuAwake());
         _wasGpuAwake = isGpuAwake;
         _gpuSleepHoldTicks = 0;
         if (!isGpuAwake)
         {
+            _isGpuUiAsleep = true;
             _gpuSleepOverlayVisibility = Visibility.Visible;
             _gpuUsageText = "Sleep";
             _gpuGraphOpacity = 0.3;
@@ -298,7 +314,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         {
             _gpuSleepOverlayVisibility = Visibility.Collapsed;
             _gpuGraphOpacity = 1.0;
-            if (GpuUsageText == "Sleep") GpuUsageText = "--%";
+            if (_isGpuUiAsleep || string.Equals(GpuUsageText, "Sleep", StringComparison.OrdinalIgnoreCase))
+                GpuUsageText = "--%";
+            _isGpuUiAsleep = false;
             OnPropertyChanged(nameof(GpuSleepOverlayVisibility));
             OnPropertyChanged(nameof(GpuUsageText));
             OnPropertyChanged(nameof(GpuGraphOpacity));
@@ -351,6 +369,9 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsFanControlEnabled));
         OnPropertyChanged(nameof(FanLockVisibility));
         OnPropertyChanged(nameof(FanLockText));
+        OnPropertyChanged(nameof(IsManualSliderEnabled));
+        OnPropertyChanged(nameof(FanReadViewVisibility));
+        OnPropertyChanged(nameof(FanWriteViewVisibility));
         RefreshPowerModeAvailability();
         RefreshWhisperState();
 
@@ -359,25 +380,25 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             : FanProfile.Auto;
         SyncActiveFanMode(activeFan);
 
-        var newCpu = SettingsManager.Get("CustomFanSpeedCpu", 50);
+        var newUnified = SettingsManager.Get("UnifiedFans", 0) == 1;
+        if (_isUnifiedFans != newUnified)
+        {
+            _isUnifiedFans = newUnified;
+            OnPropertyChanged(nameof(IsUnifiedFans));
+        }
+
+        var newCpu = Math.Clamp(SettingsManager.Get("CustomFanSpeedCpu", 50), 0, 100);
         if (_cpuFanSpeed != newCpu)
         {
             _cpuFanSpeed = newCpu;
             OnPropertyChanged(nameof(CpuFanSpeed));
         }
 
-        var newGpu = SettingsManager.Get("CustomFanSpeedGpu", 50);
+        var newGpu = _isUnifiedFans ? newCpu : Math.Clamp(SettingsManager.Get("CustomFanSpeedGpu", 50), 0, 100);
         if (_gpuFanSpeed != newGpu)
         {
             _gpuFanSpeed = newGpu;
             OnPropertyChanged(nameof(GpuFanSpeed));
-        }
-
-        var newUnified = SettingsManager.Get("UnifiedFans", 0) == 1;
-        if (_isUnifiedFans != newUnified)
-        {
-            _isUnifiedFans = newUnified;
-            OnPropertyChanged(nameof(IsUnifiedFans));
         }
 
         var newCurve = SettingsManager.Get("IsCurveModeEnabled", 0) == 1;
@@ -450,9 +471,16 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        _pollingCts?.Cancel();
-        _pollingCts?.Dispose();
-        _pollingCts = null;
+        if (!_disposed)
+        {
+            _disposed = true;
+            _lifecycleCts.Cancel();
+            _lifecycleCts.Dispose();
+        }
+        PausePolling();
+        _applyBtnResetCts?.Cancel();
+        _applyBtnResetCts?.Dispose();
+        _applyBtnResetCts = null;
         _fanDebouncer.Dispose();
         _gpuManager.Dispose();
         try
