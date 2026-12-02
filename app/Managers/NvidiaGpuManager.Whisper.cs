@@ -7,7 +7,7 @@ namespace Nitrous.Managers;
 public partial class NvidiaGpuManager
 {
     private static NativeNvapi.NvToppsJpacSetControlDelegate? _nvToppsJpacSetControl;
-    private static bool _nvToppsJpacResolved;
+    private static bool _hasTestWhisperDelegate;
     private static readonly object _whisperLock = new();
 
     private bool? _lastAppliedWhisperMode;
@@ -31,7 +31,18 @@ public partial class NvidiaGpuManager
         lock (_whisperLock)
         {
             _nvToppsJpacSetControl = testDelegate;
-            _nvToppsJpacResolved = testDelegate != null;
+            _hasTestWhisperDelegate = testDelegate != null;
+        }
+    }
+
+    private static void InvalidateWhisperDelegate()
+    {
+        lock (_whisperLock)
+        {
+            if (!_hasTestWhisperDelegate)
+            {
+                _nvToppsJpacSetControl = null;
+            }
         }
     }
 
@@ -56,6 +67,7 @@ public partial class NvidiaGpuManager
 
         if (!EnsureInitializedForWhisper())
         {
+            _lastAppliedWhisperMode = null;
             SettingsManager.Save(WhisperStateKey, WhisperStateUnavailable);
             LogManager.Debug($"SetWhisperMode: NvAPI unavailable; Whisper mode ({enable}) not applied", "NvidiaGpu");
             return false;
@@ -70,6 +82,7 @@ public partial class NvidiaGpuManager
         }
         else
         {
+            _lastAppliedWhisperMode = null;
             SettingsManager.Save(WhisperStateKey, WhisperStateUnavailable);
         }
         return success;
@@ -138,7 +151,15 @@ public partial class NvidiaGpuManager
                 if (modeRet != 0 || fpsRet != 0)
                 {
                     LogManager.Warn(
-                        $"SetWhisperMode partial apply: quiet mode ret={modeRet}, fps cap ret={fpsRet}", "NvidiaGpu");
+                        $"SetWhisperMode partial apply: quiet mode ret={modeRet}, fps cap ret={fpsRet}; rolling back", "NvidiaGpu");
+                    var ctlRollback = new NvToppsJpacControl
+                    {
+                        Version = NvToppsJpacControl.VersionMagic,
+                        Field4 = 1,
+                        ControlType = 0,
+                        Value = 0
+                    };
+                    setControl(ref ctlRollback);
                     return false;
                 }
 
@@ -170,7 +191,7 @@ public partial class NvidiaGpuManager
         {
             // A failed lookup is not final: the first attempt can run before NVAPI is
             // initialized, so null stays retryable instead of caching a dead end.
-            if (_nvToppsJpacResolved && _nvToppsJpacSetControl != null) return _nvToppsJpacSetControl;
+            if (_nvToppsJpacSetControl != null) return _nvToppsJpacSetControl;
 
             try
             {
@@ -183,10 +204,6 @@ public partial class NvidiaGpuManager
             catch (Exception ex)
             {
                 LogManager.Debug($"Resolve NvToppsJpacSetControl failed: {ex.Message}", "NvidiaGpu");
-            }
-            finally
-            {
-                _nvToppsJpacResolved = true;
             }
 
             return _nvToppsJpacSetControl;

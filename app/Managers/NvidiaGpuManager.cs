@@ -33,20 +33,24 @@ public partial class NvidiaGpuManager : IDisposable
         _internalGpu = null;
         _nvmlDeviceHandle = IntPtr.Zero;
         _lastAutoApplyTick = 0;
+        _lastAppliedWhisperMode = null;
+        InvalidateWhisperDelegate();
         try
         {
             NVIDIA.Unload();
         }
-        catch
+        catch (Exception ex)
         {
+            LogManager.Debug($"NVIDIA.Unload failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
         }
 
         try
         {
             NativeNvml.Shutdown();
         }
-        catch
+        catch (Exception ex)
         {
+            LogManager.Debug($"NativeNvml.Shutdown failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
         }
     }
 
@@ -232,6 +236,7 @@ public partial class NvidiaGpuManager : IDisposable
             }
 
             // Initialize NvAPI for Overclocking
+            InvalidateWhisperDelegate();
             NVIDIA.Initialize();
             _internalGpu = GetInternalDiscreteGpu();
 
@@ -244,7 +249,8 @@ public partial class NvidiaGpuManager : IDisposable
                     _nvmlDeviceHandle = IntPtr.Zero;
 
                 // Fetch architecture to set the correct memory divisor for GDDR7 (Blackwell+)
-                if (NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
+                if (_nvmlDeviceHandle != IntPtr.Zero &&
+                    NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
                     NvmlReturn.Success)
                 {
                     _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
@@ -330,9 +336,27 @@ public partial class NvidiaGpuManager : IDisposable
             HasLoadSample && !string.IsNullOrEmpty(Name) && Name != "Unknown";
     }
 
-    // Cached PNP instance ID for the NVIDIA dGPU, resolved once on first call.
+    // Cached PNP instance ID for the NVIDIA dGPU, resolved once found.
     private static string? _nvidiaInstanceId;
     private static bool _instanceIdResolved;
+    private static readonly object _instanceIdLock = new();
+
+    private static string? GetCachedNvidiaInstanceId()
+    {
+        lock (_instanceIdLock)
+        {
+            if (!_instanceIdResolved)
+            {
+                string? resolved = ResolveNvidiaInstanceId();
+                if (resolved != null)
+                {
+                    _nvidiaInstanceId = resolved;
+                    _instanceIdResolved = true;
+                }
+            }
+            return _nvidiaInstanceId;
+        }
+    }
 
     /// <summary>
     /// Determines if the discrete NVIDIA GPU is powered on (D0) by reading its
@@ -348,18 +372,12 @@ public partial class NvidiaGpuManager : IDisposable
 
         try
         {
-            // Resolve the PNP instance ID once
-            if (!_instanceIdResolved)
-            {
-                _nvidiaInstanceId = ResolveNvidiaInstanceId();
-                _instanceIdResolved = true;
-            }
-
-            if (_nvidiaInstanceId == null)
+            string? instanceId = GetCachedNvidiaInstanceId();
+            if (instanceId == null)
                 return false;
 
             // Locate the device node by its PNP instance ID
-            int cr = Cfgmgr32.CM_Locate_DevNode(out uint devInst, _nvidiaInstanceId, Cfgmgr32.CM_LOCATE_DEVNODE_NORMAL);
+            int cr = Cfgmgr32.CM_Locate_DevNode(out uint devInst, instanceId, Cfgmgr32.CM_LOCATE_DEVNODE_NORMAL);
             if (cr != Cfgmgr32.CR_SUCCESS)
                 return false;
 
@@ -403,13 +421,7 @@ public partial class NvidiaGpuManager : IDisposable
     {
         try
         {
-            if (!_instanceIdResolved)
-            {
-                _nvidiaInstanceId = ResolveNvidiaInstanceId();
-                _instanceIdResolved = true;
-            }
-
-            return VendorGpuOcDefaults.NormalizePciId(_nvidiaInstanceId);
+            return VendorGpuOcDefaults.NormalizePciId(GetCachedNvidiaInstanceId());
         }
         catch (Exception ex)
         {
@@ -519,7 +531,8 @@ public partial class NvidiaGpuManager : IDisposable
                 {
                     if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
                         _nvmlDeviceHandle = IntPtr.Zero;
-                    if (NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
+                    if (_nvmlDeviceHandle != IntPtr.Zero &&
+                        NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
                         NvmlReturn.Success)
                     {
                         _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;

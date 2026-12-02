@@ -27,6 +27,9 @@ public partial class NvidiaGpuManager
         return (ClampCoreOffset(rawCore), ClampMemoryOffset(rawMemory));
     }
 
+    internal (int Core, int Memory) GetDefaultProfileOffsets(PowerProfile profile) =>
+        (GetDefaultCore(profile), GetDefaultMemory(profile));
+
     /// <summary>
     /// Pure sleep-state transition evaluator. On battery or auto-apply
     /// disabled, collapses asleep (resetting handle previously awake)
@@ -64,11 +67,23 @@ public partial class NvidiaGpuManager
     /// </summary>
     public async Task<int> ApplyProfileOcAsync(PowerProfile profile, bool? isAcOnline = null)
     {
-        SetWhisperMode(IsWhisperProfile(profile));
-
         bool online = isAcOnline ?? IsAcPowerConnected();
+        bool wantWhisper = IsWhisperProfile(profile);
+
+        // Preserve D3Cold on battery: only drive WhisperMode when enabling it (e.g. Eco/Quiet),
+        // when on AC, or when we previously enabled it in this session and must turn it off.
+        if (wantWhisper || online || _lastAppliedWhisperMode == true)
+        {
+            SetWhisperMode(wantWhisper);
+        }
+
         if (!online || !IsGpuAwake())
         {
+            // If Whisper bound NvAPI/NVML handles while on battery, drop them so D3Cold can resume.
+            if (!online && (_internalGpu != null || _nvmlDeviceHandle != IntPtr.Zero))
+            {
+                ResetGpuHandle();
+            }
             LogManager.Debug($"ApplyProfileOcAsync: dGPU is on battery or asleep; skipping OC for {profile}.", "NvidiaGpu");
             return 0;
         }

@@ -455,6 +455,31 @@ public class NvidiaGpuManagerTests
         int result = await manager.ApplyProfileOcAsync(Nitrous.Enums.PowerProfile.Performance, isAcOnline: false);
         Assert.Equal(0, result);
     }
+
+    [Fact]
+    public async Task ApplyProfileOcAsync_WhenOnDcPower_DoesNotWakeDgpuForNonWhisperProfile()
+    {
+        var whisperCalls = new List<(uint ControlType, int Value)>();
+        NvidiaGpuManager.SetWhisperDelegateForTesting((ref NvidiaGpuManager.NvToppsJpacControl ctl) =>
+        {
+            whisperCalls.Add((ctl.ControlType, ctl.Value));
+            return 0;
+        });
+        NvidiaGpuManager.SetGpuAwakeForTesting(false);
+        try
+        {
+            using var manager = new NvidiaGpuManager();
+            int result = await manager.ApplyProfileOcAsync(Nitrous.Enums.PowerProfile.Balanced, isAcOnline: false);
+
+            Assert.Equal(0, result);
+            Assert.Empty(whisperCalls);
+        }
+        finally
+        {
+            NvidiaGpuManager.SetWhisperDelegateForTesting(null);
+            NvidiaGpuManager.SetGpuAwakeForTesting(null);
+        }
+    }
 }
 
 

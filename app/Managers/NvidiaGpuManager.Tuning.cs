@@ -57,21 +57,21 @@ public partial class NvidiaGpuManager
         if (core < MinCoreOffset || core > MaxCoreOffset) return 0;
         if (memory < MinMemoryOffset || memory > MaxMemoryOffset) return 0;
 
-        GetClocks(out int currentCore, out int currentMemory);
+        bool readOk = GetClocks(out int currentCore, out int currentMemory);
 
-        if (Math.Abs(core - currentCore) < 5 && Math.Abs(memory - currentMemory) < 5)
+        if (readOk && Math.Abs(core - currentCore) < 5 && Math.Abs(memory - currentMemory) < 5)
             return 2;
 
         try
         {
             // Split core and memory into two independent single-domain calls with the editable flag set.
             // Blackwell-class drivers (GeForce 596.x+) reject combined or non-editable requests with NVAPI_NOT_SUPPORTED.
-            if (core != currentCore)
+            if (!readOk || core != currentCore)
             {
                 ApplyClockDomainLocked(_internalGpu!.Handle, PerformanceStateId.P0_3DPerformance, PublicClockDomain.Graphics, core * 1000);
             }
 
-            if (memory != currentMemory)
+            if (!readOk || memory != currentMemory)
             {
                 ApplyClockDomainLocked(_internalGpu!.Handle, PerformanceStateId.P0_3DPerformance, PublicClockDomain.Memory, memory * 1000);
             }
@@ -96,6 +96,7 @@ public partial class NvidiaGpuManager
 
                 GPUApi.SetPerformanceStates20(_internalGpu!.Handle, overclock);
                 LogManager.Info($"Applied GPU offsets via combined fallback: Core={core} MHz, Memory={memory} MHz", "NvidiaGpu");
+                _lastAutoApplyTick = 0;
                 return 1;
             }
             catch (Exception fallbackEx)
@@ -245,7 +246,7 @@ public partial class NvidiaGpuManager
             VendorGpuOcDefaults.FormatSource(source));
         _lastAutoApplyTick = 0;
         _lastAutoAppliedProfile = null;
-        await ApplyProfileOcAsync(profile, true);
+        await ApplyProfileOcAsync(profile, IsAcPowerConnected());
     }
 
     /// <summary>

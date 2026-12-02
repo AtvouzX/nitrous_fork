@@ -127,4 +127,43 @@ public class WhisperModeTests : IDisposable
         Assert.True(manager.SetWhisperMode(true));
         Assert.Equal(3, _calls.Count);
     }
+
+    [Fact]
+    public void SetWhisperMode_WhenPartialApplyFails_RollsBackAndAllowsSubsequentDisable()
+    {
+        int origState = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+        try
+        {
+            NvidiaGpuManager.SetGpuAwakeForTesting(true);
+            NvidiaGpuManager.SetWhisperDelegateForTesting(
+                (ref NvidiaGpuManager.NvToppsJpacControl ctl) =>
+                {
+                    _calls.Add((ctl.ControlType, ctl.Value));
+                    return ctl.ControlType == 2 ? -1 : 0;
+                });
+            using var manager = new NvidiaGpuManager();
+
+            // Establish prior False state
+            Assert.True(manager.SetWhisperMode(false));
+            _calls.Clear();
+
+            // Partial failure enabling WhisperMode must roll back (0, 0) and clear _lastAppliedWhisperMode
+            Assert.False(manager.SetWhisperMode(true));
+            Assert.Contains((0u, 0), _calls);
+            Assert.Equal(
+                NvidiaGpuManager.WhisperStateUnavailable,
+                SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1));
+
+            // Switching back to non-Whisper must NOT skip disable due to stale _lastAppliedWhisperMode == false
+            _calls.Clear();
+            Assert.True(manager.SetWhisperMode(false));
+            Assert.Single(_calls);
+            Assert.Equal((0u, 0), _calls[0]);
+        }
+        finally
+        {
+            if (origState < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
+        }
+    }
 }
