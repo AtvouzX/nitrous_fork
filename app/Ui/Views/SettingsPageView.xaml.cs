@@ -8,6 +8,7 @@ namespace Nitrous.Ui.Views;
 
 public partial class SettingsPageView : UserControl
 {
+    private bool _usbChargingOn;
     private int _usbChargingFloor = 30;
     private bool _usbChargingAvailable;
     private bool _usbChargingLoading = true;
@@ -34,45 +35,56 @@ public partial class SettingsPageView : UserControl
         if (_expertModeLoading) return;
         bool on = TogExpertMode.IsChecked == true;
         SettingsManager.Save("ExpertMode", on ? 1 : 0);
+        if (DataContext is DashboardViewModel vm)
+        {
+            vm.SyncSettings();
+        }
         LogManager.Info($"Expert mode {(on ? "enabled" : "disabled")}", "SettingsPage");
     }
 
     private void InitializeUsbCharging()
     {
         _usbChargingLoading = true;
-        UsbChargingFloorBox.Items.Clear();
-        foreach (var floor in AcerWmiProtocol.UsbChargingFloors)
+        try
         {
-            UsbChargingFloorBox.Items.Add($"{floor}%");
+            UsbChargingFloorBox.Items.Clear();
+            foreach (var floor in AcerWmiProtocol.UsbChargingFloors)
+            {
+                UsbChargingFloorBox.Items.Add($"{floor}%");
+            }
+
+            var state = AcerWmiManager.GetUsbCharging();
+            _usbChargingAvailable = state != null;
+
+            TogUsbCharging.IsEnabled = _usbChargingAvailable;
+            UsbChargingFloorBox.IsEnabled = _usbChargingAvailable;
+
+            if (state is { } current)
+            {
+                _usbChargingOn = current.On;
+                TogUsbCharging.IsChecked = current.On;
+                _usbChargingFloor = current.Floor ?? 30;
+                UsbChargingFloorBox.SelectedIndex = Array.IndexOf(AcerWmiProtocol.UsbChargingFloors, _usbChargingFloor);
+            }
+            else
+            {
+                _usbChargingOn = false;
+                TogUsbCharging.IsChecked = false;
+                UsbChargingFloorBox.SelectedIndex = Array.IndexOf(AcerWmiProtocol.UsbChargingFloors, 30);
+                TogUsbCharging.ToolTip = "This laptop firmware does not support power-off USB charging controls via WMI.";
+                UsbChargingFloorBox.ToolTip = TogUsbCharging.ToolTip;
+            }
         }
-
-        var state = AcerWmiManager.GetUsbCharging();
-        _usbChargingAvailable = state != null;
-
-        TogUsbCharging.IsEnabled = _usbChargingAvailable;
-        UsbChargingFloorBox.IsEnabled = _usbChargingAvailable;
-
-        if (state is { } current)
+        finally
         {
-            TogUsbCharging.IsChecked = current.On;
-            _usbChargingFloor = current.Floor ?? 30;
-            UsbChargingFloorBox.SelectedIndex = Array.IndexOf(AcerWmiProtocol.UsbChargingFloors, _usbChargingFloor);
+            _usbChargingLoading = false;
         }
-        else
-        {
-            TogUsbCharging.IsChecked = false;
-            UsbChargingFloorBox.SelectedIndex = Array.IndexOf(AcerWmiProtocol.UsbChargingFloors, 30);
-            TogUsbCharging.ToolTip = "This laptop firmware does not support power-off USB charging controls via WMI.";
-            UsbChargingFloorBox.ToolTip = TogUsbCharging.ToolTip;
-        }
-
-        _usbChargingLoading = false;
     }
 
     private void UsbCharging_Toggled(object sender, RoutedEventArgs e)
     {
         if (_usbChargingLoading || !_usbChargingAvailable) return;
-        ApplyUsbCharging();
+        ApplyUsbCharging(_usbChargingOn, _usbChargingFloor);
     }
 
     private void UsbChargingFloor_Changed(object sender, SelectionChangedEventArgs e)
@@ -80,17 +92,34 @@ public partial class SettingsPageView : UserControl
         if (_usbChargingLoading || !_usbChargingAvailable) return;
         if (UsbChargingFloorBox.SelectedIndex >= 0)
         {
+            int prevFloor = _usbChargingFloor;
             _usbChargingFloor = AcerWmiProtocol.UsbChargingFloors[UsbChargingFloorBox.SelectedIndex];
-            ApplyUsbCharging();
+            ApplyUsbCharging(_usbChargingOn, prevFloor);
         }
     }
 
-    private void ApplyUsbCharging()
+    private void ApplyUsbCharging(bool prevOn, int prevFloor)
     {
         bool on = TogUsbCharging.IsChecked == true;
-        if (!AcerWmiManager.SetUsbCharging(on, _usbChargingFloor))
+        if (AcerWmiManager.SetUsbCharging(on, _usbChargingFloor))
+        {
+            _usbChargingOn = on;
+        }
+        else
         {
             LogManager.Warn("Failed to update USB charging settings", "SettingsPage");
+            _usbChargingLoading = true;
+            try
+            {
+                _usbChargingOn = prevOn;
+                _usbChargingFloor = prevFloor;
+                TogUsbCharging.IsChecked = prevOn;
+                UsbChargingFloorBox.SelectedIndex = Array.IndexOf(AcerWmiProtocol.UsbChargingFloors, prevFloor);
+            }
+            finally
+            {
+                _usbChargingLoading = false;
+            }
         }
     }
 }

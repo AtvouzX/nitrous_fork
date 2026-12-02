@@ -23,18 +23,25 @@ public partial class DashboardPageView : UserControl
 
     public void InitializeLcdOverdrive()
     {
-        var state = AcerWmiManager.GetLcdOverdrive();
-        if (state is { Supported: true })
-            SettingsManager.Save("LcdOverdriveRefused", 0);
+        _lcdOverdriveLoading = true;
+        try
+        {
+            var state = AcerWmiManager.GetLcdOverdrive();
+            if (state is { Supported: true })
+                SettingsManager.Save("LcdOverdriveRefused", 0);
 
-        var refused = SettingsManager.Get("LcdOverdriveRefused", 0) == 1;
-        _lcdOverdriveAvailable = state is { Supported: true } && !refused;
+            var refused = SettingsManager.Get("LcdOverdriveRefused", 0) == 1;
+            _lcdOverdriveAvailable = state is { Supported: true } && !refused;
 
-        if (_lcdOverdriveAvailable && state is { On: var on })
-            TogLcdOverdrive.IsChecked = on;
+            if (_lcdOverdriveAvailable && state is { On: var on })
+                TogLcdOverdrive.IsChecked = on;
 
-        SetLcdOverdriveVisible(_lcdOverdriveAvailable);
-        _lcdOverdriveLoading = false;
+            SetLcdOverdriveVisible(_lcdOverdriveAvailable);
+        }
+        finally
+        {
+            _lcdOverdriveLoading = false;
+        }
     }
 
     private const double TelemetryHeightNormal = 172;
