@@ -61,12 +61,14 @@ public class PreReleaseAuditTests
         var doc = XDocument.Load(csprojPath);
 
         string? targetFramework = doc.Descendants("TargetFramework").FirstOrDefault()?.Value?.Trim();
+        string? rollForward = doc.Descendants("RollForward").FirstOrDefault()?.Value?.Trim();
         string? rootNamespace = doc.Descendants("RootNamespace").FirstOrDefault()?.Value?.Trim();
         string? nullable = doc.Descendants("Nullable").FirstOrDefault()?.Value?.Trim();
         string? useWpf = doc.Descendants("UseWPF").FirstOrDefault()?.Value?.Trim();
         string? useWindowsForms = doc.Descendants("UseWindowsForms").FirstOrDefault()?.Value?.Trim();
 
-        Assert.Equal("net10.0-windows", targetFramework);
+        Assert.Equal("net8.0-windows", targetFramework);
+        Assert.Equal("Major", rollForward);
         Assert.Equal("Nitrous", rootNamespace);
         Assert.Equal("enable", nullable);
         Assert.Equal("true", useWpf);

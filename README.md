@@ -8,7 +8,7 @@
 
 [![Latest Release](https://img.shields.io/github/v/release/AtvouzX/nitrous_fork?style=flat-square&color=crimson)](https://github.com/AtvouzX/nitrous_fork/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20(64--bit)-0078D6?style=flat-square)](https://github.com/AtvouzX/nitrous_fork)
-[![Framework](https://img.shields.io/badge/.NET-10.0%20Desktop-512bd4?style=flat-square)](https://dotnet.microsoft.com/download/dotnet/10.0)
+[![Framework](https://img.shields.io/badge/.NET-8.0%2B%20Desktop-512bd4?style=flat-square)](https://dotnet.microsoft.com/download/dotnet/8.0)
 [![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 <p align="center">
@@ -49,7 +49,7 @@ Nitrous is portable. No installation needed.
 3. Run it as Administrator.
 4. Optional: turn on **Start with Windows** in Settings.
 
-You need Windows 10 or 11 (64-bit), the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0), and an Acer Nitro or Predator laptop from 2021 or newer.
+You need Windows 10 or 11 (64-bit), the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (or newer, such as .NET 9 or 10), and an Acer Nitro or Predator laptop from 2021 or newer.
 
 ### Compatibility
 

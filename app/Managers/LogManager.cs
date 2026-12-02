@@ -209,7 +209,7 @@ public static class LogManager
         sb.AppendLine("================================================================================");
         sb.AppendLine("NITROUS DIAGNOSTIC HARDWARE DUMP");
         sb.AppendLine($"Timestamp (UTC):     {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC");
-        sb.AppendLine($"App Version:         {UpdateManager.CurrentVersion} (net10.0-windows, {RuntimeInformation.ProcessArchitecture})");
+        sb.AppendLine($"App Version:         {UpdateManager.CurrentVersion} (net8.0-windows, {RuntimeInformation.FrameworkDescription}, {RuntimeInformation.ProcessArchitecture})");
         sb.AppendLine($"Windows OS:          {RuntimeInformation.OSDescription}");
         sb.AppendLine($"Elevation:           {(IsUserAdministrator() ? "Administrator (Elevated)" : "Standard User (Non-Elevated)")}");
         sb.AppendLine($"Process Context:     {_processTag ?? $"PID:{Environment.ProcessId}"}");
