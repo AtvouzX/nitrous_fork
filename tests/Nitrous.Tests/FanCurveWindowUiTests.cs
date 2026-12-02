@@ -1,6 +1,10 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Nitrous.Enums;
+using Nitrous.Managers;
 using Nitrous.Ui;
 using Xunit;
 using Application = System.Windows.Application;
@@ -127,5 +131,50 @@ public class FanCurveWindowUiTests
                 window.Close();
             }
         });
+    }
+
+    [Fact]
+    public void FanCurveWindow_Save_WhenCurveModeDisabled_DoesNotOverwriteTrackedFanModeOrWriteEcFans()
+    {
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        string origFan = SettingsManager.GetString("LastFanMode", "Auto");
+        string origPreset = SettingsManager.GetString("ActiveFanCurvePreset", "Auto");
+        int origCurveEnabled = SettingsManager.Get("IsCurveModeEnabled", 0);
+        long origCurveVersion = SettingsManager.GetLong("FanCurveVersion", 0L);
+
+        try
+        {
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("LastFanMode", FanProfile.Auto.ToString());
+            SettingsManager.Save("ActiveFanCurvePreset", "Auto");
+            SettingsManager.Save("IsCurveModeEnabled", 0);
+
+            var wmiCalls = new List<(string Method, ulong Input)>();
+            AcerWmiManager.SetWmiInvokeForTesting((_, method, input) =>
+            {
+                wmiCalls.Add((method, input));
+                return true;
+            });
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                Assert.False(vm.IsCurveModeEnabled);
+                var window = new FanCurveWindow(vm);
+                window.SaveAsync().GetAwaiter().GetResult();
+
+                Assert.Equal(FanProfile.Auto.ToString(), SettingsManager.GetString("LastFanMode", "Medium"));
+                Assert.Empty(wmiCalls);
+            });
+        }
+        finally
+        {
+            AcerWmiManager.SetWmiInvokeForTesting(null);
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save("LastFanMode", origFan);
+            SettingsManager.Save("ActiveFanCurvePreset", origPreset);
+            SettingsManager.Save("IsCurveModeEnabled", origCurveEnabled);
+            SettingsManager.Save("FanCurveVersion", origCurveVersion);
+        }
     }
 }

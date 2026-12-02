@@ -34,7 +34,11 @@ public partial class FanCurveWindow : Window
     private List<Point> ActivePoints => TabCpu.IsChecked == true ? _cpuPoints : _gpuPoints;
 
     private readonly List<UIElement> _pointHandles = new();
+    private readonly Dictionary<string, (List<Point> Cpu, List<Point> Gpu)> _draftCurves = new();
     private int _draggingIndex = -1;
+    private bool _isLoadingUi;
+    private bool _isSaving;
+    private string CurrentCurveKey => _editingPreset == "Auto" ? _editingProfile.ToString() : _editingPreset;
 
     private const double MinTemp = 30.0;
     private const double MaxTemp = 100.0;
@@ -80,6 +84,11 @@ public partial class FanCurveWindow : Window
         };
         this.SizeChanged += (s, e) => UpdateChamferGeometry();
         GraphCanvas.SizeChanged += (s, e) => RedrawGraph();
+        GraphCanvas.LostMouseCapture += (_, _) =>
+        {
+            _draggingIndex = -1;
+            NodeTooltip.Visibility = Visibility.Hidden;
+        };
         UpdateChamferGeometry();
     }
 
@@ -188,20 +197,31 @@ public partial class FanCurveWindow : Window
         }
     }
 
-    private void LoadCurvesForPreset(string preset)
+    private void StashCurrentDraft()
     {
-        _cpuPoints = FanCurveHelper.LoadCurveFromRegistry($"CpuCurve_{preset}", FanCurveHelper.GetDefaultCpuCurve(PowerProfile.Balanced));
-        _gpuPoints = FanCurveHelper.LoadCurveFromRegistry($"GpuCurve_{preset}", FanCurveHelper.GetDefaultGpuCurve(PowerProfile.Balanced));
+        _draftCurves[CurrentCurveKey] = (new List<Point>(_cpuPoints), new List<Point>(_gpuPoints));
+    }
+
+    private void LoadCurvesFromDraftOrRegistry(string key, PowerProfile defaultProfile)
+    {
+        if (_draftCurves.TryGetValue(key, out var draft))
+        {
+            _cpuPoints = new List<Point>(draft.Cpu);
+            _gpuPoints = new List<Point>(draft.Gpu);
+        }
+        else
+        {
+            _cpuPoints = FanCurveHelper.LoadCurveFromRegistry($"CpuCurve_{key}", FanCurveHelper.GetDefaultCpuCurve(defaultProfile));
+            _gpuPoints = FanCurveHelper.LoadCurveFromRegistry($"GpuCurve_{key}", FanCurveHelper.GetDefaultGpuCurve(defaultProfile));
+        }
         if (this.IsLoaded) RedrawGraph();
     }
 
-    private void LoadCurvesForProfile(PowerProfile profile)
-    {
-        string suffix = profile.ToString();
-        _cpuPoints = FanCurveHelper.LoadCurveFromRegistry($"CpuCurve_{suffix}", FanCurveHelper.GetDefaultCpuCurve(profile));
-        _gpuPoints = FanCurveHelper.LoadCurveFromRegistry($"GpuCurve_{suffix}", FanCurveHelper.GetDefaultGpuCurve(profile));
-        if (this.IsLoaded) RedrawGraph();
-    }
+    private void LoadCurvesForPreset(string preset) =>
+        LoadCurvesFromDraftOrRegistry(preset, PowerProfile.Balanced);
+
+    private void LoadCurvesForProfile(PowerProfile profile) =>
+        LoadCurvesFromDraftOrRegistry(profile.ToString(), profile);
 
     private void TitleBar_MouseDown(object sender, MouseButtonEventArgs e)
     {
@@ -212,33 +232,31 @@ public partial class FanCurveWindow : Window
 
     private void Tab_Checked(object sender, RoutedEventArgs e)
     {
+        _draggingIndex = -1;
+        if (NodeTooltip != null) NodeTooltip.Visibility = Visibility.Hidden;
         if (GraphCanvas != null) RedrawGraph();
     }
 
     private void Profile_Checked(object sender, RoutedEventArgs e)
     {
-        if (!this.IsLoaded || TogUseCustomPreset.IsChecked == true) return;
-        
-        string suffix = _editingProfile.ToString();
-        FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{suffix}", _cpuPoints);
-        FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{suffix}", _gpuPoints);
+        if (_isLoadingUi || !this.IsLoaded || TogUseCustomPreset.IsChecked == true) return;
+
+        StashCurrentDraft();
 
         if (ProfileQuiet.IsChecked == true) _editingProfile = PowerProfile.Quiet;
         else if (ProfilePerformance.IsChecked == true) _editingProfile = PowerProfile.Performance;
         else _editingProfile = PowerProfile.Balanced;
-        
+
         LoadCurvesForProfile(_editingProfile);
     }
 
     private void TogUseCustomPreset_Checked(object sender, RoutedEventArgs e)
     {
-        if (!this.IsLoaded) return;
+        if (_isLoadingUi || !this.IsLoaded) return;
         ProfileSelectorContainer.IsEnabled = false;
         PresetViewPanel.IsEnabled = true;
 
-        string suffix = _editingProfile.ToString();
-        FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{suffix}", _cpuPoints);
-        FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{suffix}", _gpuPoints);
+        StashCurrentDraft();
 
         _editingPreset = PresetCombo.SelectedItem?.ToString() ?? "Custom 1";
         if (!_presets.Contains(_editingPreset))
@@ -253,14 +271,13 @@ public partial class FanCurveWindow : Window
 
     private void TogUseCustomPreset_Unchecked(object sender, RoutedEventArgs e)
     {
-        if (!this.IsLoaded) return;
+        if (_isLoadingUi || !this.IsLoaded) return;
         ProfileSelectorContainer.IsEnabled = true;
         PresetViewPanel.IsEnabled = false;
 
         if (_editingPreset != "Auto")
         {
-            FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{_editingPreset}", _cpuPoints);
-            FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{_editingPreset}", _gpuPoints);
+            StashCurrentDraft();
         }
 
         _editingPreset = "Auto";
@@ -270,12 +287,11 @@ public partial class FanCurveWindow : Window
 
     private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (!this.IsLoaded || PresetCombo.SelectedItem == null || TogUseCustomPreset.IsChecked == false) return;
-        
+        if (_isLoadingUi || !this.IsLoaded || PresetCombo.SelectedItem == null || TogUseCustomPreset.IsChecked == false) return;
+
         if (_editingPreset != "Auto")
         {
-            FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{_editingPreset}", _cpuPoints);
-            FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{_editingPreset}", _gpuPoints);
+            StashCurrentDraft();
         }
 
         _editingPreset = PresetCombo.SelectedItem.ToString() ?? "Custom 1";
@@ -305,9 +321,12 @@ public partial class FanCurveWindow : Window
         PresetCombo.SelectedItem = newName;
     }
 
+    private static bool IsBuiltInPreset(string name) =>
+        name is "Auto" or "Quiet" or "Balanced" or "Performance" or "Turbo";
+
     private void DelPresetBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingPreset == "Quiet" || _editingPreset == "Balanced" || _editingPreset == "Performance" || _editingPreset == "Turbo")
+        if (IsBuiltInPreset(_editingPreset))
         {
             System.Windows.MessageBox.Show("Cannot delete a built-in default preset.", "Nitrous", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -319,18 +338,36 @@ public partial class FanCurveWindow : Window
             return;
         }
 
-        // Delete from registry to avoid zombie curves reappearing if same name is added later
-        SettingsManager.Delete($"CpuCurve_{_editingPreset}");
-        SettingsManager.Delete($"GpuCurve_{_editingPreset}");
+        string deletedPreset = _editingPreset;
+        _draftCurves.Remove(deletedPreset);
+        SettingsManager.Delete($"CpuCurve_{deletedPreset}");
+        SettingsManager.Delete($"GpuCurve_{deletedPreset}");
+        if (SettingsManager.GetString("ActiveFanCurvePreset", "Auto") == deletedPreset)
+        {
+            SettingsManager.Save("ActiveFanCurvePreset", "Auto");
+            SettingsManager.Save("FanCurveVersion", DateTime.UtcNow.Ticks);
+        }
 
-        _presets.Remove(_editingPreset);
+        _presets.Remove(deletedPreset);
         SavePresets();
         LoadPresets();
+
+        _isLoadingUi = true;
+        try
+        {
+            TogUseCustomPreset.IsChecked = false;
+            ProfileSelectorContainer.IsEnabled = true;
+            PresetViewPanel.IsEnabled = false;
+        }
+        finally { _isLoadingUi = false; }
+
+        LoadCurvesForProfile(_editingProfile);
+        UpdateWarningText();
     }
 
     private void RenPresetBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_editingPreset == "Quiet" || _editingPreset == "Balanced" || _editingPreset == "Performance" || _editingPreset == "Turbo" || _editingPreset == "Auto")
+        if (IsBuiltInPreset(_editingPreset))
         {
             System.Windows.MessageBox.Show("Cannot rename a built-in default preset.", "Nitrous", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
@@ -349,26 +386,13 @@ public partial class FanCurveWindow : Window
         PresetViewPanel.Visibility = Visibility.Visible;
     }
 
-    private void CancelRenameBtn_Click(object sender, RoutedEventArgs e)
-    {
-        CancelRename();
-    }
-
-    private void ConfirmRenameBtn_Click(object sender, RoutedEventArgs e)
-    {
-        CommitRename();
-    }
+    private void CancelRenameBtn_Click(object sender, RoutedEventArgs e) => CancelRename();
+    private void ConfirmRenameBtn_Click(object sender, RoutedEventArgs e) => CommitRename();
 
     private void RenameTextBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
-        if (e.Key == Key.Enter)
-        {
-            CommitRename();
-        }
-        else if (e.Key == Key.Escape)
-        {
-            CancelRename();
-        }
+        if (e.Key == Key.Enter) CommitRename();
+        else if (e.Key == Key.Escape) CancelRename();
     }
 
     private void CommitRename()
@@ -386,16 +410,25 @@ public partial class FanCurveWindow : Window
             return;
         }
 
+        string oldPreset = _editingPreset;
+        _draftCurves.Remove(oldPreset);
+        _draftCurves[newName] = (new List<Point>(_cpuPoints), new List<Point>(_gpuPoints));
+
         // Save current points to the new name in registry immediately
         FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{newName}", _cpuPoints);
         FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{newName}", _gpuPoints);
 
         // Delete old keys from registry to prevent zombie curves
-        SettingsManager.Delete($"CpuCurve_{_editingPreset}");
-        SettingsManager.Delete($"GpuCurve_{_editingPreset}");
+        SettingsManager.Delete($"CpuCurve_{oldPreset}");
+        SettingsManager.Delete($"GpuCurve_{oldPreset}");
+        if (SettingsManager.GetString("ActiveFanCurvePreset", "Auto") == oldPreset)
+        {
+            SettingsManager.Save("ActiveFanCurvePreset", newName);
+            SettingsManager.Save("FanCurveVersion", DateTime.UtcNow.Ticks);
+        }
 
         // Update list
-        int index = _presets.IndexOf(_editingPreset);
+        int index = _presets.IndexOf(oldPreset);
         if (index >= 0)
         {
             _presets[index] = newName;
@@ -428,56 +461,67 @@ public partial class FanCurveWindow : Window
         RedrawGraph();
     }
 
-    private async void SaveBtn_Click(object sender, RoutedEventArgs e)
+    private async void SaveBtn_Click(object sender, RoutedEventArgs e) => await SaveAsync();
+
+    internal async System.Threading.Tasks.Task SaveAsync()
     {
-        // 1. Respect the Curve Override state from the ViewModel. A firmware-owned fan
-        // table (Quiet/Turbo/Eco) refuses manual writes, so do not claim manual control.
-        bool fanWritable = AcerWmiManager.IsFanControlAllowed();
-        if (_viewModel.IsCurveModeEnabled && fanWritable)
-            _viewModel.SyncActiveFanMode(FanProfile.Medium);
-
-        // 2. Save curves to registry
-        if (_editingPreset == "Auto")
-        {
-            string suffix = _editingProfile.ToString();
-            FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{suffix}", _cpuPoints);
-            FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{suffix}", _gpuPoints);
-        }
-        else
-        {
-            FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{_editingPreset}", _cpuPoints);
-            FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{_editingPreset}", _gpuPoints);
-        }
-
-        // 3. Persist settings and bump version so background engine immediately reloads
-        SettingsManager.Save("ActiveFanCurvePreset", _editingPreset);
-        SettingsManager.Save("IsCurveModeEnabled", _viewModel.IsCurveModeEnabled ? 1 : 0);
-        if (fanWritable)
-        {
-            bool isOnline = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus ==
-                            System.Windows.Forms.PowerLineStatus.Online;
-            AcerWmiManager.SaveTrackedFanMode(FanProfile.Medium, isOnline);
-        }
-        SettingsManager.Save("FanCurveVersion", DateTime.UtcNow.Ticks);
-
-        // 4. Immediately evaluate current telemetry and apply fans to hardware EC
+        if (_isSaving) return;
+        _isSaving = true;
         try
         {
-            var telemetry = AcerWmiManager.GetSystemTelemetry();
-            int currentCpuTemp = telemetry.CpuTemp > 0 ? telemetry.CpuTemp : 50;
-            int currentGpuTemp = telemetry.GpuTemp > 0 ? telemetry.GpuTemp : currentCpuTemp;
+            bool fanWritable = AcerWmiManager.IsFanControlAllowed();
+            bool applyToFans = _viewModel.IsCurveModeEnabled && fanWritable;
+            if (applyToFans)
+            {
+                _viewModel.SyncActiveFanMode(FanProfile.Medium);
+            }
 
-            int cpuSpd = FanCurveHelper.GetClampedSpeed(_cpuPoints, currentCpuTemp);
-            int gpuSpd = FanCurveHelper.GetClampedSpeed(_gpuPoints, currentGpuTemp);
+            // Flush all dirty draft curves plus active view to registry
+            StashCurrentDraft();
+            foreach (var (key, pair) in _draftCurves)
+            {
+                FanCurveHelper.SaveCurveToRegistry($"CpuCurve_{key}", pair.Cpu);
+                FanCurveHelper.SaveCurveToRegistry($"GpuCurve_{key}", pair.Gpu);
+            }
+            _draftCurves.Clear();
 
-            await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpd, gpuSpd);
+            // Persist settings and bump version so background engine immediately reloads
+            SettingsManager.Save("ActiveFanCurvePreset", _editingPreset);
+            SettingsManager.Save("IsCurveModeEnabled", _viewModel.IsCurveModeEnabled ? 1 : 0);
+            if (applyToFans)
+            {
+                bool isOnline = System.Windows.Forms.SystemInformation.PowerStatus.PowerLineStatus ==
+                                System.Windows.Forms.PowerLineStatus.Online;
+                AcerWmiManager.SaveTrackedFanMode(FanProfile.Medium, isOnline);
+            }
+            SettingsManager.Save("FanCurveVersion", DateTime.UtcNow.Ticks);
+
+            // Immediately evaluate current telemetry and apply fans only when curve mode is active & writable
+            if (applyToFans)
+            {
+                try
+                {
+                    var telemetry = AcerWmiManager.GetSystemTelemetry();
+                    int currentCpuTemp = telemetry.CpuTemp > 0 ? telemetry.CpuTemp : 50;
+                    int currentGpuTemp = telemetry.GpuTemp > 0 ? telemetry.GpuTemp : currentCpuTemp;
+
+                    int cpuSpd = FanCurveHelper.GetClampedSpeed(_cpuPoints, currentCpuTemp);
+                    int gpuSpd = FanCurveHelper.GetClampedSpeed(_gpuPoints, currentGpuTemp);
+
+                    await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpd, gpuSpd);
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Warn($"Failed to immediately apply fan curve: {ex.Message}", "FanCurve");
+                }
+            }
+
+            Close();
         }
-        catch (Exception ex)
+        finally
         {
-            LogManager.Warn($"Failed to immediately apply fan curve: {ex.Message}", "FanCurve");
+            _isSaving = false;
         }
-
-        Close();
     }
 
     protected override void OnClosed(EventArgs e)
