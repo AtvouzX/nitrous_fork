@@ -118,18 +118,21 @@ public static class AcerServiceManager
         {
             foreach (var svc in targets)
             {
-                summary.TotalFound++;
-                if (svc.Status == ServiceControllerStatus.Running || svc.Status == ServiceControllerStatus.StartPending)
-                {
-                    summary.RunningCount++;
-                }
+                var status = svc.Status;
+                string displayName = svc.DisplayName;
+                string serviceName = svc.ServiceName;
 
                 summary.Services.Add(new AcerServiceInfo
                 {
-                    ServiceName = svc.ServiceName,
-                    DisplayName = svc.DisplayName,
-                    Status = svc.Status
+                    ServiceName = serviceName,
+                    DisplayName = displayName,
+                    Status = status
                 });
+                summary.TotalFound++;
+                if (status == ServiceControllerStatus.Running || status == ServiceControllerStatus.StartPending)
+                {
+                    summary.RunningCount++;
+                }
             }
         }
         catch (Exception ex)

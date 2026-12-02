@@ -36,7 +36,10 @@ public static partial class AcerWmiManager
                 return val;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"BK_Hotkey_Number registry probe failed: {ex.Message}", "AcerWmi");
+        }
         _cachedBkHotkeyNumber = KeyboardBacklightCodec.DefaultBkHotkeyNumber;
         return _cachedBkHotkeyNumber.Value;
     }
@@ -53,7 +56,10 @@ public static partial class AcerWmiManager
                 return _cachedIsSingleColorKeyboard.Value;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"KeyBoardColor registry probe failed: {ex.Message}", "AcerWmi");
+        }
         _cachedIsSingleColorKeyboard = true;
         return true;
     }

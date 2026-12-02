@@ -21,11 +21,15 @@ public sealed class BacklightHotkeyWatcher : IDisposable
     private const string QueryText = "SELECT * FROM APGeEvent";
 
     private ManagementEventWatcher? _watcher;
+    private readonly object _lock = new();
     private bool _disposed;
 
     public event EventHandler? BacklightHotkeyPressed;
 
-    public bool IsRunning => _watcher != null;
+    public bool IsRunning
+    {
+        get { lock (_lock) return _watcher != null; }
+    }
 
     /// <summary>
     /// Pure predicate used by the live handler and unit tests.
@@ -47,39 +51,76 @@ public sealed class BacklightHotkeyWatcher : IDisposable
 
     public void Start()
     {
-        if (_watcher != null || _disposed) return;
+        lock (_lock)
+        {
+            if (_watcher != null || _disposed) return;
 
-        try
-        {
-            var scope = new ManagementScope(ScopePath);
-            scope.Connect();
-            var watcher = new ManagementEventWatcher(scope, new WqlEventQuery(QueryText));
-            watcher.EventArrived += OnEventArrived;
-            watcher.Start();
-            _watcher = watcher;
-            LogManager.Info("APGeEvent backlight-hotkey watcher started.", "Backlight");
-        }
-        catch (Exception ex)
-        {
-            LogManager.Warn($"APGeEvent watcher unavailable, Fn+F11 tracking disabled: {ex.Message}", "Backlight");
+            try
+            {
+                var scope = new ManagementScope(ScopePath);
+                scope.Connect();
+                var watcher = new ManagementEventWatcher(scope, new WqlEventQuery(QueryText));
+                watcher.EventArrived += OnEventArrived;
+                watcher.Stopped += OnWatcherStopped;
+                watcher.Start();
+                _watcher = watcher;
+                LogManager.Info("APGeEvent backlight-hotkey watcher started.", "Backlight");
+            }
+            catch (Exception ex)
+            {
+                LogManager.Warn($"APGeEvent watcher unavailable, Fn+F11 tracking disabled: {ex.Message}", "Backlight");
+            }
         }
     }
 
     public void Stop()
     {
-        var watcher = _watcher;
-        _watcher = null;
+        ManagementEventWatcher? watcher;
+        lock (_lock)
+        {
+            watcher = _watcher;
+            _watcher = null;
+        }
         if (watcher == null) return;
 
         try
         {
             watcher.EventArrived -= OnEventArrived;
+            watcher.Stopped -= OnWatcherStopped;
             watcher.Stop();
             watcher.Dispose();
         }
         catch (Exception ex)
         {
             LogManager.Debug($"APGeEvent watcher stop failed: {ex.Message}", "Backlight");
+        }
+    }
+
+    private void OnWatcherStopped(object sender, StoppedEventArgs e)
+    {
+        ManagementEventWatcher? stoppedWatcher = null;
+        lock (_lock)
+        {
+            if (ReferenceEquals(_watcher, sender))
+            {
+                stoppedWatcher = _watcher;
+                _watcher = null;
+            }
+        }
+
+        if (stoppedWatcher != null)
+        {
+            try
+            {
+                stoppedWatcher.EventArrived -= OnEventArrived;
+                stoppedWatcher.Stopped -= OnWatcherStopped;
+                stoppedWatcher.Dispose();
+            }
+            catch (Exception ex)
+            {
+                LogManager.Debug($"APGeEvent watcher stopped cleanup failed: {ex.Message}", "Backlight");
+            }
+            LogManager.Warn($"APGeEvent watcher stopped unexpectedly ({e.Status}).", "Backlight");
         }
     }
 

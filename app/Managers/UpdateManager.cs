@@ -141,6 +141,17 @@ public static class UpdateManager
                 LogManager.Error($"Update installation failed: {ex.Message}", ex, "Update");
                 MessageBox.Show($"Update failed: {ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
+            finally
+            {
+                try
+                {
+                    if (File.Exists(tempExe)) File.Delete(tempExe);
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug($"Temp update cleanup failed: {ex.Message}", "Update");
+                }
+            }
         }
         catch (Exception ex)
         {
