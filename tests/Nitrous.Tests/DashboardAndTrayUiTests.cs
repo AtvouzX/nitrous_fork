@@ -1703,21 +1703,33 @@ public class DashboardAndTrayUiTests
     {
         RunInSta(() =>
         {
-            SettingsManager.Save("Debugging", false);
-            SettingsManager.Save("DebugLogging", false);
-            LogManager.IsDebugEnabled = false;
+            bool origDebugging = SettingsManager.Get("Debugging", false);
+            bool origDebugLogging = SettingsManager.Get("DebugLogging", false);
+            bool origLogEnabled = LogManager.IsDebugEnabled;
+            try
+            {
+                SettingsManager.Save("Debugging", false);
+                SettingsManager.Save("DebugLogging", false);
+                LogManager.IsDebugEnabled = false;
 
-            using var vm = new DashboardViewModel();
+                using var vm = new DashboardViewModel();
 
-            vm.IsDebuggingEnabled = true;
-            Assert.True(LogManager.IsDebugEnabled);
-            Assert.True(SettingsManager.Get("Debugging", false));
-            Assert.Equal(Visibility.Visible, vm.DebugActionsVisibility);
+                vm.IsDebuggingEnabled = true;
+                Assert.True(LogManager.IsDebugEnabled);
+                Assert.True(SettingsManager.Get("Debugging", false));
+                Assert.Equal(Visibility.Visible, vm.DebugActionsVisibility);
 
-            vm.IsDebuggingEnabled = false;
-            Assert.False(LogManager.IsDebugEnabled);
-            Assert.False(SettingsManager.Get("Debugging", true));
-            Assert.Equal(Visibility.Collapsed, vm.DebugActionsVisibility);
+                vm.IsDebuggingEnabled = false;
+                Assert.False(LogManager.IsDebugEnabled);
+                Assert.False(SettingsManager.Get("Debugging", true));
+                Assert.Equal(Visibility.Collapsed, vm.DebugActionsVisibility);
+            }
+            finally
+            {
+                SettingsManager.Save("Debugging", origDebugging);
+                SettingsManager.Save("DebugLogging", origDebugLogging);
+                LogManager.IsDebugEnabled = origLogEnabled;
+            }
         });
     }
 
