@@ -1712,10 +1712,12 @@ public class DashboardAndTrayUiTests
             vm.IsDebuggingEnabled = true;
             Assert.True(LogManager.IsDebugEnabled);
             Assert.True(SettingsManager.Get("Debugging", false));
+            Assert.Equal(Visibility.Visible, vm.DebugActionsVisibility);
 
             vm.IsDebuggingEnabled = false;
             Assert.False(LogManager.IsDebugEnabled);
             Assert.False(SettingsManager.Get("Debugging", true));
+            Assert.Equal(Visibility.Collapsed, vm.DebugActionsVisibility);
         });
     }
 
@@ -1738,17 +1740,59 @@ public class DashboardAndTrayUiTests
 
 
     [Fact]
-    public void DashboardViewModel_CopyDiagnosticsCommand_ShowsConfirmationAlert()
+    public void DashboardViewModel_CopyDiagnosticsCommand_DoesNotShowGpuTabAlert()
+    {
+        RunInSta(() =>
+        {
+            string tempJson = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"nitrous-ec-probe-test-{Guid.NewGuid():N}.json");
+            System.IO.File.WriteAllText(tempJson, "{\"probeVersion\":10,\"readOnly\":true}");
+            try
+            {
+                using var vm = new DashboardViewModel();
+                bool probed = false;
+                string? copied = null;
+                vm.RunEcProbeOverrideForTesting = () =>
+                {
+                    probed = true;
+                    return Task.FromResult<Nitrous.Diagnostics.EcProbeResult?>(
+                        new Nitrous.Diagnostics.EcProbeResult(tempJson, "", 0));
+                };
+                vm.ClipboardWriterForTesting = text => copied = text;
+
+                vm.CopyDiagnosticsCommand.Execute(null);
+
+                Assert.True(probed);
+                Assert.Equal(Visibility.Collapsed, vm.GpuAlertVisibility);
+                Assert.Empty(vm.GpuAlertTitle);
+                Assert.Equal("COPIED", vm.CopyBtnText);
+                Assert.NotNull(copied);
+                Assert.Contains("<summary>Raw EC Probe JSON</summary>", copied);
+                Assert.Contains("\"probeVersion\":10", copied);
+            }
+            finally
+            {
+                if (System.IO.File.Exists(tempJson)) System.IO.File.Delete(tempJson);
+            }
+        });
+    }
+
+    [Fact]
+    public void DashboardViewModel_CopyDiagnosticsCommand_StillCopiesWhenEcProbeFails()
     {
         RunInSta(() =>
         {
             using var vm = new DashboardViewModel();
+            string? copied = null;
+            vm.RunEcProbeOverrideForTesting = () =>
+                Task.FromException<Nitrous.Diagnostics.EcProbeResult?>(new InvalidOperationException("probe boom"));
+            vm.ClipboardWriterForTesting = text => copied = text;
 
             vm.CopyDiagnosticsCommand.Execute(null);
 
-            Assert.Equal(Visibility.Visible, vm.GpuAlertVisibility);
-            Assert.Equal("Diagnostics Copied", vm.GpuAlertTitle);
-            Assert.Contains("diagnostic report", vm.GpuAlertMessage);
+            Assert.Equal(Visibility.Collapsed, vm.GpuAlertVisibility);
+            Assert.Equal("COPIED", vm.CopyBtnText);
+            Assert.NotNull(copied);
+            Assert.DoesNotContain("Raw EC Probe JSON", copied);
         });
     }
 

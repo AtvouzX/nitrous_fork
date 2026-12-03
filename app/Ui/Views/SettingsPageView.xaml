@@ -435,23 +435,19 @@
 						</Grid.ColumnDefinitions>
 
 						<StackPanel Grid.Column="0" VerticalAlignment="Center">
-							<TextBlock Text="VERBOSE LOGGING" Foreground="White"
+							<TextBlock Text="DEBUG MODE" Foreground="White"
 							           FontFamily="{StaticResource MonoFontFamily}" FontWeight="Bold" FontSize="11.5" />
 						</StackPanel>
 
 						<CheckBox Grid.Column="1" x:Name="TogDebugging" Style="{StaticResource ModernToggleStyle}"
 						          HorizontalAlignment="Right" VerticalAlignment="Center"
 						          IsChecked="{Binding IsDebuggingEnabled, UpdateSourceTrigger=PropertyChanged}"
-						          ToolTip="Log EC registers, WMI calls, and GPU transitions to the Nitrous log. Off = minimal disk writes." />
+						          ToolTip="Enable verbose debug logging and show the Probe &amp; Copy diagnostic action. Off = minimal disk writes." />
 					</Grid>
 
-					<!-- 4-Action Buttons Grid (Primary: REPORT, Secondary: COPY, LOGS, EC PROBE) -->
+					<!-- Primary Actions Row (REPORT, LOGS) -->
 					<Grid>
 						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="*" />
-							<ColumnDefinition Width="6" />
-							<ColumnDefinition Width="*" />
-							<ColumnDefinition Width="6" />
 							<ColumnDefinition Width="*" />
 							<ColumnDefinition Width="6" />
 							<ColumnDefinition Width="*" />
@@ -460,35 +456,29 @@
 						<!-- REPORT (Primary High-Contrast Ember) -->
 						<controls:ChamferButton Grid.Column="0" x:Name="BtnReportIssue"
 						                        Variant="Primary"
-						                        Content="REPORT"
+						                        Content="{Binding ReportBtnText}"
 						                        Command="{Binding ReportIssueCommand}"
 						                        Height="32" Padding="4,0"
 						                        ToolTip="Open the GitHub issue form with diagnostics pre-filled and copied to the clipboard." />
 
-						<!-- COPY (Secondary High-Contrast Steel) -->
-						<controls:ChamferButton Grid.Column="2" x:Name="BtnCopyDiagnostics"
-						                        Variant="Secondary"
-						                        Content="COPY"
-						                        Command="{Binding CopyDiagnosticsCommand}"
-						                        Height="32" Padding="4,0"
-						                        ToolTip="Copy an anonymized hardware diagnostics summary to the clipboard." />
-
 						<!-- LOGS (Secondary High-Contrast Steel) -->
-						<controls:ChamferButton Grid.Column="4" x:Name="BtnOpenLogsFolder"
+						<controls:ChamferButton Grid.Column="2" x:Name="BtnOpenLogsFolder"
 						                        Variant="Secondary"
 						                        Content="LOGS"
 						                        Command="{Binding OpenLogsFolderCommand}"
 						                        Height="32" Padding="4,0"
 						                        ToolTip="Open the log folder in File Explorer." />
-
-						<!-- EC PROBE (Secondary High-Contrast Steel) -->
-						<controls:ChamferButton Grid.Column="6" x:Name="BtnRunEcProbe"
-						                        Variant="Secondary"
-						                        Content="EC PROBE"
-						                        Command="{Binding RunEcProbeCommand}"
-						                        Height="32" Padding="4,0"
-						                        ToolTip="Run a read-only fingerprint of Acer EC and WMI registers." />
 					</Grid>
+
+					<!-- Debug Mode Action (PROBE & COPY) -->
+					<controls:ChamferButton x:Name="BtnCopyDiagnostics"
+					                        Margin="0,6,0,0"
+					                        Visibility="{Binding DebugActionsVisibility}"
+					                        Variant="Secondary"
+					                        Content="{Binding CopyBtnText}"
+					                        Command="{Binding CopyDiagnosticsCommand}"
+					                        Height="32" Padding="4,0"
+					                        ToolTip="Run a read-only EC/WMI fingerprint, save it to the ec-probe folder, and copy full diagnostics to the clipboard." />
 				</StackPanel>
 			</controls:ChamferCard>
 		</StackPanel>

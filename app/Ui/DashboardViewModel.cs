@@ -82,6 +82,8 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     private bool _isDebuggingEnabled;
 
+    public Visibility DebugActionsVisibility => IsDebuggingEnabled ? Visibility.Visible : Visibility.Collapsed;
+
     public bool IsDebuggingEnabled
     {
         get => _isDebuggingEnabled;
@@ -93,6 +95,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                 SettingsManager.Save("DebugLogging", value);
                 LogManager.IsDebugEnabled = value;
                 LogManager.Info($"Debugging mode toggled: {value}", "DashboardVM");
+                OnPropertyChanged(nameof(DebugActionsVisibility));
             }
         }
     }
@@ -476,6 +479,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
             _isDebuggingEnabled = newDebugging;
             LogManager.IsDebugEnabled = newDebugging;
             OnPropertyChanged(nameof(IsDebuggingEnabled));
+            OnPropertyChanged(nameof(DebugActionsVisibility));
         }
     }
 
@@ -491,6 +495,12 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         _applyBtnResetCts?.Cancel();
         _applyBtnResetCts?.Dispose();
         _applyBtnResetCts = null;
+        _reportBtnResetCts?.Cancel();
+        _reportBtnResetCts?.Dispose();
+        _reportBtnResetCts = null;
+        _copyBtnResetCts?.Cancel();
+        _copyBtnResetCts?.Dispose();
+        _copyBtnResetCts = null;
         _fanDebouncer.Dispose();
         _gpuManager.Dispose();
         try

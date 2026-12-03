@@ -76,43 +76,36 @@ public partial class DashboardViewModel
         set => SetProperty(ref _batteryMwhText, value);
     }
 
+    private string _reportBtnText = "REPORT";
+
+    public string ReportBtnText
+    {
+        get => _reportBtnText;
+        set => SetProperty(ref _reportBtnText, value);
+    }
+
+    private string _copyBtnText = "PROBE & COPY";
+
+    public string CopyBtnText
+    {
+        get => _copyBtnText;
+        set => SetProperty(ref _copyBtnText, value);
+    }
+
+    private bool _isCopyingDiagnostics;
+    private CancellationTokenSource? _reportBtnResetCts;
+    private CancellationTokenSource? _copyBtnResetCts;
+    internal Func<Task<Nitrous.Diagnostics.EcProbeResult?>>? RunEcProbeOverrideForTesting { get; set; }
+    internal Action<string>? ClipboardWriterForTesting { get; set; }
+
     public ICommand ToggleAcerServicesCommand { get; private set; } = null!;
     public ICommand KillAcerServiceCommand { get; private set; } = null!;
     public ICommand OpenLogsFolderCommand { get; private set; } = null!;
     public ICommand CopyDiagnosticsCommand { get; private set; } = null!;
     public ICommand ReportIssueCommand { get; private set; } = null!;
-    public ICommand RunEcProbeCommand { get; private set; } = null!;
 
     private void InitializeServices()
     {
-        RunEcProbeCommand = new RelayCommand(async _ =>
-        {
-            try
-            {
-                ShowGpuAlert(
-                    GpuAlertLevel.Info,
-                    "EC Probe Running",
-                    "Fingerprinting Acer EC registers and firmware methods. This read-only probe takes a few seconds...",
-                    "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z");
-
-                var result = await Nitrous.Diagnostics.EcProbe.RunAsync();
-
-                ShowGpuAlert(
-                    GpuAlertLevel.Info,
-                    "EC Probe Complete",
-                    $"EC probe finished with {result.ErrorCount} non-fatal error(s). Results saved to ec-probe folder.",
-                    "M12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12A10,10 0 0,0 12,2Z");
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"EC probe failed: {ex.Message}", "DashboardVM");
-                ShowGpuAlert(
-                    GpuAlertLevel.Warning,
-                    "EC Probe Error",
-                    $"Failed to complete EC probe: {ex.Message}",
-                    "M12,2L1,21H23L12,2M12,6L19.53,19H4.47L12,6M11,10V14H13V10H11M11,16V18H13V16H11Z");
-            }
-        });
         ReportIssueCommand = new RelayCommand(_ =>
         {
             try
@@ -131,12 +124,7 @@ public partial class DashboardViewModel
                 string issueUrl = $"{repoUrl}{query}";
 
                 Process.Start(new ProcessStartInfo(issueUrl) { UseShellExecute = true });
-
-                ShowGpuAlert(
-                    GpuAlertLevel.Info,
-                    "Issue Form Opened",
-                    "GitHub issue form opened in your browser with hardware specs pre-filled. Complete diagnostics copied to clipboard!",
-                    "M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z");
+                FlashDebugButton(ref _reportBtnResetCts, v => ReportBtnText = v, "OPENED", "REPORT");
             }
             catch (Exception ex)
             {
@@ -219,26 +207,77 @@ public partial class DashboardViewModel
             }
         });
 
-        CopyDiagnosticsCommand = new RelayCommand(_ =>
+        CopyDiagnosticsCommand = new RelayCommand(async _ =>
         {
+            if (_isCopyingDiagnostics) return;
+            _isCopyingDiagnostics = true;
+            _copyBtnResetCts?.Cancel();
+            _copyBtnResetCts?.Dispose();
+            _copyBtnResetCts = null;
+            CopyBtnText = "PROBING...";
             try
             {
+                Nitrous.Diagnostics.EcProbeResult? probeResult = null;
+                try
+                {
+                    if (RunEcProbeOverrideForTesting is not null)
+                        probeResult = await RunEcProbeOverrideForTesting();
+                    else if (!IsTestHost())
+                        probeResult = await Nitrous.Diagnostics.EcProbe.RunAsync();
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Warn($"EC probe failed: {ex.Message}", "DashboardVM");
+                }
+
                 string dump = LogManager.ExportSystemDiagnostics();
-                SafeSetClipboardText(dump);
-                ShowGpuAlert(
-                    GpuAlertLevel.Info,
-                    "Diagnostics Copied",
-                    "System diagnostic report has been copied to your clipboard.",
-                    "M19,3H14.82C14.4,1.84 13.3,1 12,1C10.7,1 9.6,1.84 9.18,3H5A2,2 0 0,0 3,5V19A2,2 0 0,0 5,21H19A2,2 0 0,0 21,19V5A2,2 0 0,0 19,3Z");
+                if (probeResult is not null && !string.IsNullOrEmpty(probeResult.JsonPath) && File.Exists(probeResult.JsonPath))
+                {
+                    string rawJson = File.ReadAllText(probeResult.JsonPath).TrimEnd();
+                    dump = $"{dump}{Environment.NewLine}<details>{Environment.NewLine}<summary>Raw EC Probe JSON</summary>{Environment.NewLine}{Environment.NewLine}```json{Environment.NewLine}{rawJson}{Environment.NewLine}```{Environment.NewLine}{Environment.NewLine}</details>{Environment.NewLine}";
+                }
+
+                if (ClipboardWriterForTesting is not null)
+                    ClipboardWriterForTesting(dump);
+                else
+                    SafeSetClipboardText(dump);
+                FlashDebugButton(ref _copyBtnResetCts, v => CopyBtnText = v, "COPIED", "PROBE & COPY");
             }
             catch (Exception ex)
             {
                 LogManager.Warn($"Failed to copy diagnostics: {ex.Message}", "DashboardVM");
+                FlashDebugButton(ref _copyBtnResetCts, v => CopyBtnText = v, "FAILED", "PROBE & COPY");
+            }
+            finally
+            {
+                _isCopyingDiagnostics = false;
             }
         });
 
         _ = RefreshBatteryHealthAsync();
         _ = RefreshAcerServicesAsync();
+    }
+
+    private void FlashDebugButton(ref CancellationTokenSource? slot, Action<string> setText, string activeText, string defaultText, int delayMs = 2000)
+    {
+        slot?.Cancel();
+        slot?.Dispose();
+        var cts = new CancellationTokenSource();
+        slot = cts;
+        setText(activeText);
+        _ = ResetDebugButtonAfterDelayAsync(cts, setText, defaultText, delayMs);
+    }
+
+    private async Task ResetDebugButtonAfterDelayAsync(CancellationTokenSource cts, Action<string> setText, string defaultText, int delayMs)
+    {
+        try
+        {
+            await Task.Delay(delayMs, cts.Token);
+            if (!_disposed) setText(defaultText);
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     private static void SafeSetClipboardText(string text)
