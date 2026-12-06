@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Windows;
 
 namespace Nitrous.Ui;
@@ -103,13 +104,29 @@ public partial class NitrousDashboard
             scaleX = source.CompositionTarget.TransformFromDevice.M11;
             scaleY = source.CompositionTarget.TransformFromDevice.M22;
         }
-        var (targetLeft, targetTop) = Helpers.WindowPlacementHelper.ComputeCurveEditorPosition(
+        var (targetLeft, targetTop) = Helpers.WindowPlacementHelper.ComputeCompanionPosition(
             currentLeft, currentTop, this.Width, this.Height,
             companion.Width, companion.Height,
-            area.Left * scaleX, area.Top * scaleY, area.Right * scaleX, area.Bottom * scaleY);
+            area.Left * scaleX, area.Top * scaleY, area.Right * scaleX, area.Bottom * scaleY,
+            GetOtherOpenCompanionRects(companion));
 
         companion.Left = targetLeft;
         companion.Top = targetTop;
+    }
+
+    private List<(double Left, double Top, double Width, double Height)> GetOtherOpenCompanionRects(Window exclude)
+    {
+        var rects = new List<(double Left, double Top, double Width, double Height)>(3);
+        Window?[] candidates = { _activeScenarioWindow, _activeCurveWindow, _activeServicesWindow };
+        foreach (var w in candidates)
+        {
+            if (w == null || ReferenceEquals(w, exclude)) continue;
+            if (double.IsNaN(w.Left) || double.IsNaN(w.Top)) continue;
+            double width = w.ActualWidth > 0 ? w.ActualWidth : w.Width;
+            double height = w.ActualHeight > 0 ? w.ActualHeight : w.Height;
+            rects.Add((w.Left, w.Top, width, height));
+        }
+        return rects;
     }
 
     internal void OpenCurveEditor()

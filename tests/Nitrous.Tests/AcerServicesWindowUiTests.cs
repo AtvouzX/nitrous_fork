@@ -338,6 +338,40 @@ public class AcerServicesWindowUiTests
         }
     }
 
+    [Fact]
+    public void Dashboard_MultipleCompanionWindows_DoNotStackAtIdenticalPosition()
+    {
+        RunInSta(() =>
+        {
+            var dashboard = new NitrousDashboard();
+            dashboard.Left = 1400;
+            dashboard.Top = 300;
+            try
+            {
+                new System.Windows.Interop.WindowInteropHelper(dashboard).EnsureHandle();
+                dashboard.Show();
+
+                dashboard.OpenAcerServicesManager();
+                dashboard.OpenCurveEditor();
+                var third = new ScenariosWindow((DashboardViewModel)dashboard.DataContext);
+                dashboard.PositionCompanionWindow(third);
+
+                Assert.Equal(2, dashboard.OwnedWindows.Count);
+                var w1 = dashboard.OwnedWindows[0];
+                var w2 = dashboard.OwnedWindows[1];
+
+                Assert.True(w1.Left != w2.Left || w1.Top != w2.Top, "Second companion window must not stack identically on the first.");
+                Assert.True(w2.Left != third.Left || w2.Top != third.Top, "Third companion window must not stack identically on the second.");
+                Assert.True(w1.Left != third.Left || w1.Top != third.Top, "Third companion window must not stack identically on the first.");
+                third.Close();
+            }
+            finally
+            {
+                dashboard.Close();
+            }
+        });
+    }
+
     private static T? FindFirstDescendant<T>(DependencyObject root) where T : DependencyObject
     {
         int count = VisualTreeHelper.GetChildrenCount(root);

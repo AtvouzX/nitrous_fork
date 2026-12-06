@@ -1,3 +1,4 @@
+using System;
 using Nitrous.Helpers;
 using Xunit;
 
@@ -72,5 +73,92 @@ public class WindowPlacementHelperTests
         Assert.Equal(1, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, 2400, 500));
         Assert.Equal(0, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, -2400, 500));
         Assert.Equal(-1, WindowPlacementHelper.FindNearestWorkingAreaIndex(Array.Empty<(double, double, double, double)>(), 0, 0));
+    }
+
+    [Fact]
+    public void ComputeCompanionPosition_FirstCompanion_MatchesCurveEditorPosition()
+    {
+        var expected = WindowPlacementHelper.ComputeCurveEditorPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB);
+        var actual = WindowPlacementHelper.ComputeCompanionPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB, null);
+
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void ComputeCompanionPosition_WideScreen_PlacesSecondCompanionSideBySideWithoutOverlap()
+    {
+        // 2560x1440 working area: two 880px companions fit side-by-side left of dashboard.
+        var first = WindowPlacementHelper.ComputeCompanionPosition(
+            2173, 770, 375, 580, 880, 660, 0, 0, 2560, 1400, null);
+        var existing = new[] { (first.Left, first.Top, 880.0, 660.0) };
+
+        var second = WindowPlacementHelper.ComputeCompanionPosition(
+            2173, 770, 375, 580, 880, 660, 0, 0, 2560, 1400, existing);
+
+        Assert.Equal(first.Left - 880 - 10, second.Left);
+        Assert.Equal(first.Top, second.Top);
+        Assert.True(second.Left >= 0);
+    }
+
+    [Fact]
+    public void ComputeCompanionPosition_Standard1080p_CascadesSecondAndThirdOutOfWay()
+    {
+        var first = WindowPlacementHelper.ComputeCompanionPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB, null);
+        var existing = new System.Collections.Generic.List<(double, double, double, double)>
+        {
+            (first.Left, first.Top, 880, 660)
+        };
+
+        var second = WindowPlacementHelper.ComputeCompanionPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB, existing);
+        existing.Add((second.Left, second.Top, 880, 660));
+
+        var third = WindowPlacementHelper.ComputeCompanionPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB, existing);
+
+        Assert.Equal(first.Left - WindowPlacementHelper.CompanionCascadeStep, second.Left);
+        Assert.Equal(first.Top - WindowPlacementHelper.CompanionCascadeStep, second.Top);
+        Assert.Equal(first.Left - 2 * WindowPlacementHelper.CompanionCascadeStep, third.Left);
+        Assert.Equal(first.Top - 2 * WindowPlacementHelper.CompanionCascadeStep, third.Top);
+        Assert.InRange(third.Left, AreaL, AreaR - 880);
+        Assert.InRange(third.Top, AreaT, AreaB - 660);
+    }
+
+    [Fact]
+    public void ComputeCompanionPosition_WhenFirstDraggedAway_ReusesPrimaryDockSlot()
+    {
+        // User dragged first companion to the far left of the screen.
+        var existing = new[] { (20.0, 20.0, 880.0, 660.0) };
+
+        var expected = WindowPlacementHelper.ComputeCurveEditorPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB);
+        var second = WindowPlacementHelper.ComputeCompanionPosition(
+            1533, 410, 375, 580, 880, 660, AreaL, AreaT, AreaR, AreaB, existing);
+
+        Assert.Equal(expected, second);
+    }
+
+    [Fact]
+    public void ComputeCompanionPosition_SmallScreen_ThreeCompanionsRemainDistinctAndOnScreen()
+    {
+        double areaR = 1366, areaB = 728;
+        var positions = new System.Collections.Generic.List<(double Left, double Top, double Width, double Height)>();
+
+        for (int i = 0; i < 3; i++)
+        {
+            var (left, top) = WindowPlacementHelper.ComputeCompanionPosition(
+                979, 98, 375, 580, 880, 660, 0, 0, areaR, areaB, positions);
+            Assert.InRange(left, 0, areaR - 880);
+            Assert.InRange(top, 0, areaB - 660);
+            foreach (var p in positions)
+            {
+                Assert.True(Math.Abs(left - p.Left) >= WindowPlacementHelper.CompanionOriginTolerance
+                            || Math.Abs(top - p.Top) >= WindowPlacementHelper.CompanionOriginTolerance);
+            }
+            positions.Add((left, top, 880, 660));
+        }
     }
 }
