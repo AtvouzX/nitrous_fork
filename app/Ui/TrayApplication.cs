@@ -33,6 +33,7 @@ public partial class TrayApplication : ApplicationContext
     }
 
     internal PowerProfile? LastOsdProfile { get; set; }
+    internal (LockKeyKind Key, bool IsOn)? LastOsdLockKey { get; set; }
     private int _powerEventId = 0;
 
     private CancellationTokenSource _engineCts = new CancellationTokenSource();
@@ -112,6 +113,7 @@ public partial class TrayApplication : ApplicationContext
                     ReloadHotkeysIfChanged();
                     SyncBacklightSettingsIfChanged();
                     ReloadScenariosIfChanged();
+                    SyncLockKeyOsdSetting();
                 }, null, Timeout.Infinite, false);
             }
             catch (Exception ex)
@@ -123,6 +125,8 @@ public partial class TrayApplication : ApplicationContext
 
             _nitroHook = new NitroKeyHook();
             _nitroHook.NitroKeyPressed += (s, e) => ShowDashboard();
+            _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
+            _nitroHook.LockKeyToggled += (_, e) => TriggerLockKeyOsd(e.Key, e.IsOn);
 
             _hotkeys.HotkeyPressed += OnCustomHotkeyPressed;
             ReloadHotkeys();

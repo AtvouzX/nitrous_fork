@@ -27,6 +27,12 @@ public sealed record AcerServiceMetadata(
 /// </summary>
 public static class AcerServiceCatalog
 {
+    public static readonly string[] QuickAccessOsdServices = ["AcerQAAgentSvis", "QASvc"];
+
+    public static bool IsQuickAccessOsdService(string? serviceName) =>
+        !string.IsNullOrWhiteSpace(serviceName) &&
+        Array.Exists(QuickAccessOsdServices, s => string.Equals(s, serviceName, StringComparison.OrdinalIgnoreCase));
+
     public static IReadOnlyList<AcerServiceMetadata> All { get; } =
     [
         // Core Sense & Hardware (RecommendedOff = true)
@@ -121,7 +127,7 @@ public static class AcerServiceCatalog
             "UWP/Store Quick Access agent (AcerQAAgent.exe) for Bluelight Shield, USB power-off charging, and Fn OSD.",
             "Acer Quick Access app and OEM Caps/Num Lock OSD.",
             "Quick Access toggles and OEM OSD stop. Windows Night Light replaces Bluelight Shield.",
-            "USB power-off charging is built into Nitrous."),
+            "USB power-off charging and Caps/Num Lock OSD are built into Nitrous."),
         new(
             "QASvc",
             "Acer Quick Access (Legacy)",
@@ -130,7 +136,7 @@ public static class AcerServiceCatalog
             "Legacy Win32 Acer Quick Access service (QASvc.exe) for hardware quick toggles and Bluelight Shield.",
             "Legacy Acer Quick Access utility and OEM OSD.",
             "Legacy Quick Access toggles stop; Windows Night Light replaces Bluelight Shield.",
-            "USB power-off charging is built into Nitrous."),
+            "USB power-off charging and Caps/Num Lock OSD are built into Nitrous."),
         new(
             "AcerDIAgentSvis",
             "Acer Device Info Agent",

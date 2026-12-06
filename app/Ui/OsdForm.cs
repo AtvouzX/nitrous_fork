@@ -18,11 +18,52 @@ namespace Nitrous.Ui;
 /// </summary>
 public partial class OsdForm : Form
 {
+    private enum OsdContentKind
+    {
+        Profile,
+        CapsLock,
+        NumLock
+    }
+
+    private readonly record struct OsdPayload(
+        OsdContentKind ContentKind,
+        PowerProfile Profile,
+        string Text,
+        Color Accent,
+        bool UseCompactWidth,
+        bool IsDimmedText)
+    {
+        public int BaseMinWidth => UseCompactWidth ? OsdLayoutHelper.BaseCompactMinWidth : OsdLayoutHelper.BaseMinWidth;
+
+        public static OsdPayload ForProfile(string profileName, PowerProfile profile)
+        {
+            string text = StripModeSuffix(profileName).ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                text = profile.ToString().ToUpperInvariant();
+            }
+
+            return new OsdPayload(
+                OsdContentKind.Profile,
+                profile,
+                text,
+                OsdThemeHelper.GetAccent(profile),
+                UseCompactWidth: false,
+                IsDimmedText: false);
+        }
+
+        public static OsdPayload ForLockKey(LockKeyKind key, bool isOn) => new(
+            key == LockKeyKind.CapsLock ? OsdContentKind.CapsLock : OsdContentKind.NumLock,
+            PowerProfile.Balanced,
+            key == LockKeyKind.CapsLock ? "CAPSLOCK" : "NUMLOCK",
+            OsdThemeHelper.GetLockKeyAccent(key, isOn),
+            UseCompactWidth: true,
+            IsDimmedText: !isOn);
+    }
+
     private readonly System.Windows.Forms.Timer _fadeTimer;
     private readonly System.Windows.Forms.Timer _holdTimer;
-    private string _profileText = "BALANCED";
-    private Color _accentColor = OsdThemeHelper.GetAccent(PowerProfile.Balanced);
-    private PowerProfile _activeProfile = PowerProfile.Balanced;
+    private OsdPayload _payload = OsdPayload.ForProfile("BALANCED", PowerProfile.Balanced);
 
     // Steady-state layer alpha; only the fade-out animation lowers it.
     private byte _fadeAlpha = 255;
@@ -31,11 +72,12 @@ public partial class OsdForm : Form
     private readonly Font _subtitleFont;
     private readonly SolidBrush _titleBrush;
     private readonly SolidBrush _subtitleBrush;
+    private readonly SolidBrush _dimTitleBrush;
+    private readonly SolidBrush _dimSubtitleBrush;
     private readonly SolidBrush _shadowBrush;
     private readonly Pen _outerBorderPen;
     private readonly Pen _innerBorderPen;
     private readonly StringFormat _textFormat;
-    private SolidBrush _accentBrush;
     private GraphicsPath? _borderPath;
     private GraphicsPath? _innerBorderPath;
     private Bitmap? _layerBitmap;
@@ -64,6 +106,8 @@ public partial class OsdForm : Form
         _subtitleFont = new Font(ResolveFontFamily(["Inter", "Segoe UI Variable Text", "Segoe UI"], FontFamily.GenericSansSerif.Name), 9, FontStyle.Bold);
         _titleBrush = new SolidBrush(OsdThemeHelper.TitleText);
         _subtitleBrush = new SolidBrush(OsdThemeHelper.SubtitleText);
+        _dimTitleBrush = new SolidBrush(OsdThemeHelper.LockOffTitleText);
+        _dimSubtitleBrush = new SolidBrush(OsdThemeHelper.LockOffSubtitleText);
         _shadowBrush = new SolidBrush(Color.Black);
         _outerBorderPen = new Pen(OsdThemeHelper.OuterBorder, 1);
         _innerBorderPen = new Pen(OsdThemeHelper.InnerBorder, 1);
@@ -74,7 +118,6 @@ public partial class OsdForm : Form
             Trimming = StringTrimming.EllipsisCharacter,
             FormatFlags = StringFormatFlags.NoWrap
         };
-        _accentBrush = new SolidBrush(_accentColor);
 
         _fadeTimer = new System.Windows.Forms.Timer { Interval = 30 };
         _fadeTimer.Tick += FadeTimer_Tick;
@@ -87,8 +130,8 @@ public partial class OsdForm : Form
         };
     }
 
-    public PowerProfile ActiveProfile => _activeProfile;
-    public string ProfileText => _profileText;
+    public PowerProfile ActiveProfile => _payload.Profile;
+    public string ProfileText => _payload.Text;
 
     public void ShowProfile(string profileName, Color color, PowerProfile profile)
     {
@@ -111,23 +154,36 @@ public partial class OsdForm : Form
             return;
         }
 
-        // Accent always comes from the theme so tray and OSD agree; the color
-        // parameter stays for call-site compatibility.
-        _profileText = StripModeSuffix(profileName).ToUpperInvariant();
-        if (string.IsNullOrWhiteSpace(_profileText))
+        PresentOsd(OsdPayload.ForProfile(profileName, profile));
+    }
+
+    public void ShowLockKey(LockKeyKind key, bool isOn)
+    {
+        if (this.IsDisposed) return;
+
+        if (this.InvokeRequired)
         {
-            _profileText = profile.ToString().ToUpperInvariant();
+            try
+            {
+                this.BeginInvoke(new Action(() => ShowLockKey(key, isOn)));
+            }
+            catch (Exception ex)
+            {
+                if (LogManager.IsDebugEnabled)
+                {
+                    LogManager.Debug($"OSD lock-key marshal failed: {ex.Message}", "OSD");
+                }
+            }
+
+            return;
         }
 
-        Color accent = OsdThemeHelper.GetAccent(profile);
-        if (_accentColor != accent)
-        {
-            _accentColor = accent;
-            _accentBrush.Dispose();
-            _accentBrush = new SolidBrush(accent);
-        }
+        PresentOsd(OsdPayload.ForLockKey(key, isOn));
+    }
 
-        _activeProfile = profile;
+    private void PresentOsd(OsdPayload payload)
+    {
+        _payload = payload;
         _fadeAlpha = 255;
 
         if (this.IsHandleCreated)
@@ -180,6 +236,8 @@ public partial class OsdForm : Form
             _subtitleFont.Dispose();
             _titleBrush.Dispose();
             _subtitleBrush.Dispose();
+            _dimTitleBrush.Dispose();
+            _dimSubtitleBrush.Dispose();
             _shadowBrush.Dispose();
             _outerBorderPen.Dispose();
             _innerBorderPen.Dispose();
@@ -187,7 +245,6 @@ public partial class OsdForm : Form
             _borderPath?.Dispose();
             _innerBorderPath?.Dispose();
             _layerBitmap?.Dispose();
-            _accentBrush.Dispose();
         }
 
         base.Dispose(disposing);
@@ -214,7 +271,7 @@ public partial class OsdForm : Form
             contentWidth = MeasureContentWidth(g);
         }
 
-        _layout = OsdLayoutHelper.Compute(scale, contentWidth);
+        _layout = OsdLayoutHelper.Compute(scale, contentWidth, _payload.BaseMinWidth);
         this.Size = _layout.FormSize;
 
         var screen = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
@@ -241,16 +298,17 @@ public partial class OsdForm : Form
     /// </summary>
     internal Bitmap RenderFrameForTesting(double scale, PowerProfile profile)
     {
-        Color accent = OsdThemeHelper.GetAccent(profile);
-        if (_accentColor != accent)
-        {
-            _accentColor = accent;
-            _accentBrush.Dispose();
-            _accentBrush = new SolidBrush(accent);
-        }
+        return RenderFrameCoreForTesting(scale, OsdPayload.ForProfile(profile.ToString(), profile));
+    }
 
-        _activeProfile = profile;
-        _profileText = profile.ToString().ToUpperInvariant();
+    internal Bitmap RenderLockKeyFrameForTesting(double scale, LockKeyKind key, bool isOn)
+    {
+        return RenderFrameCoreForTesting(scale, OsdPayload.ForLockKey(key, isOn));
+    }
+
+    private Bitmap RenderFrameCoreForTesting(double scale, OsdPayload payload)
+    {
+        _payload = payload;
 
         float dpi = (float)(96.0 * Math.Clamp(scale, OsdLayoutHelper.MinScale, OsdLayoutHelper.MaxScale));
         int contentWidth;
@@ -261,7 +319,7 @@ public partial class OsdForm : Form
             contentWidth = MeasureContentWidth(measureGraphics);
         }
 
-        _layout = OsdLayoutHelper.Compute(scale, contentWidth);
+        _layout = OsdLayoutHelper.Compute(scale, contentWidth, payload.BaseMinWidth);
         this.Size = _layout.FormSize;
 
         _borderPath?.Dispose();
@@ -287,7 +345,7 @@ public partial class OsdForm : Form
     private int MeasureContentWidth(Graphics g)
     {
         float subtitle = g.MeasureString("NITROUS", _subtitleFont, PointF.Empty, _textFormat).Width;
-        float title = g.MeasureString(_profileText, _titleFont, PointF.Empty, _textFormat).Width;
+        float title = g.MeasureString(_payload.Text, _titleFont, PointF.Empty, _textFormat).Width;
         return (int)Math.Ceiling(Math.Max(subtitle, title));
     }
 

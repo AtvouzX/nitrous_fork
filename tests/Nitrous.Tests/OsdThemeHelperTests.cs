@@ -21,4 +21,15 @@ public class OsdThemeHelperTests
     {
         Assert.Equal(Color.White, OsdThemeHelper.GetAccent((PowerProfile)0xFF));
     }
+
+    [Fact]
+    public void GetLockKeyAccent_ReturnsReferenceColorsForOnAndOff()
+    {
+        Assert.Equal(Color.FromArgb(0xE6, 0x75, 0x36), OsdThemeHelper.GetLockKeyAccent(LockKeyKind.CapsLock, true));
+        Assert.Equal(Color.FromArgb(0x4A, 0xA3, 0xBA), OsdThemeHelper.GetLockKeyAccent(LockKeyKind.NumLock, true));
+        Assert.Equal(Color.FromArgb(0x6B, 0x70, 0x78), OsdThemeHelper.GetLockKeyAccent(LockKeyKind.CapsLock, false));
+        Assert.Equal(Color.FromArgb(0x6B, 0x70, 0x78), OsdThemeHelper.GetLockKeyAccent(LockKeyKind.NumLock, false));
+        Assert.Equal(Color.FromArgb(0xC6, 0xCB, 0xD1), OsdThemeHelper.LockOffTitleText);
+        Assert.Equal(Color.FromArgb(0x8D, 0x93, 0x9A), OsdThemeHelper.LockOffSubtitleText);
+    }
 }

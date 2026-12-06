@@ -14,6 +14,10 @@ public static partial class User32
     public const int WM_HOTKEY = 0x0312;
     public const int WH_KEYBOARD_LL = 13;
     public const int WM_KEYDOWN = 0x0100;
+    public const int WM_KEYUP = 0x0101;
+    public const int WM_SYSKEYUP = 0x0105;
+    public const int VK_CAPITAL = 0x14;
+    public const int VK_NUMLOCK = 0x90;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct KBDLLHOOKSTRUCT
@@ -68,6 +72,10 @@ public static partial class User32
     [DllImport("user32.dll", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    public static extern short GetKeyState(int nVirtKey);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct LASTINPUTINFO

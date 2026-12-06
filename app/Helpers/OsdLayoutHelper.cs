@@ -14,6 +14,7 @@ public static class OsdLayoutHelper
 {
     public const int BaseHeight = 85;
     public const int BaseChamfer = 19;
+    public const int BaseCompactMinWidth = 190;
     public const int BaseMinWidth = 250;
     public const int BaseMaxWidth = 600;
     public const int BasePaddingLeft = 24;
@@ -31,9 +32,11 @@ public static class OsdLayoutHelper
     public const double MinScale = 1.0;
     public const double MaxScale = 4.0;
 
-    public static OsdLayout Compute(double scale) => Compute(scale, 0);
+    public static OsdLayout Compute(double scale) => Compute(scale, 0, BaseMinWidth);
 
-    public static OsdLayout Compute(double scale, int contentWidth)
+    public static OsdLayout Compute(double scale, int contentWidth) => Compute(scale, contentWidth, BaseMinWidth);
+
+    public static OsdLayout Compute(double scale, int contentWidth, int baseMinWidth)
     {
         double s = Math.Clamp(scale, MinScale, MaxScale);
 
@@ -49,11 +52,12 @@ public static class OsdLayoutHelper
         int accentDrop = Scale(BaseCornerAccentDrop, s);
         int contentGap = Scale(BaseContentGap, s);
         int bottomMargin = Scale(BaseBottomMargin, s);
+        int clampedMinWidth = Math.Clamp(baseMinWidth, BaseCompactMinWidth, BaseMaxWidth);
 
         int chrome = padLeft + iconSize + gap + dividerWidth + gap + padRight;
         int width = Math.Clamp(
             chrome + Math.Max(0, contentWidth),
-            Scale(BaseMinWidth, s),
+            Scale(clampedMinWidth, s),
             Scale(BaseMaxWidth, s));
 
         var iconBounds = new Rectangle(padLeft, (height - iconSize) / 2, iconSize, iconSize);

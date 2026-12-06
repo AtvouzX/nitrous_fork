@@ -194,6 +194,52 @@ public class ScreenRenderingMatrixTests
         });
     }
 
+    public static IEnumerable<object[]> OsdLockKeyRenderCases()
+    {
+        foreach (double scale in Scales)
+        foreach (var key in new[] { LockKeyKind.CapsLock, LockKeyKind.NumLock })
+        foreach (bool isOn in new[] { true, false })
+            yield return new object[] { scale, key, isOn };
+    }
+
+    [Theory]
+    [MemberData(nameof(OsdLockKeyRenderCases))]
+    public void Osd_LockKey_RendersCompactForgedFrame_AcrossDpiAndStates(double scale, LockKeyKind key, bool isOn)
+    {
+        RunInWinFormsSta(() =>
+        {
+            using var form = new OsdForm();
+            using var bitmap = form.RenderLockKeyFrameForTesting(scale, key, isOn);
+            var minLayout = OsdLayoutHelper.Compute(scale, 0, OsdLayoutHelper.BaseCompactMinWidth);
+            var maxLayout = OsdLayoutHelper.Compute(scale, 5000, OsdLayoutHelper.BaseCompactMinWidth);
+
+            Assert.True(bitmap.Width >= minLayout.FormSize.Width && bitmap.Width <= maxLayout.FormSize.Width
+                && bitmap.Height == minLayout.FormSize.Height,
+                $"Unexpected lock-key frame size {bitmap.Width}x{bitmap.Height} @{scale}x");
+
+            // Chamfered corners cut away
+            Assert.Equal(0, bitmap.GetPixel(0, 0).A);
+            Assert.Equal(0, bitmap.GetPixel(bitmap.Width - 1, 0).A);
+
+            // Gradient: left dense/dark, right faded
+            int sampleY = Math.Max(2, bitmap.Height / 6);
+            var left = bitmap.GetPixel(bitmap.Width / 12, sampleY);
+            var right = bitmap.GetPixel(bitmap.Width * 11 / 12, sampleY);
+            Assert.True(left.A > right.A + 80, $"Gradient not faded right @{scale}x {key} {isOn}: left A={left.A} right A={right.A}");
+
+            var accent = OsdThemeHelper.GetLockKeyAccent(key, isOn);
+            int iconAccent = CountNearColor(bitmap,
+                new DrawingRect(bitmap.Width / 20, bitmap.Height / 4, bitmap.Width / 4, bitmap.Height / 2), accent, 90);
+            Assert.True(iconAccent >= 8, $"Lock-key accent missing in icon @{scale}x {key} {isOn}: {iconAccent}px");
+
+            var titleTarget = isOn ? Color.White : OsdThemeHelper.LockOffTitleText;
+            int textPixels = CountNearColor(bitmap,
+                new DrawingRect(bitmap.Width * 3 / 10, bitmap.Height / 5, bitmap.Width * 13 / 20, bitmap.Height * 3 / 5),
+                titleTarget, 120);
+            Assert.True(textPixels >= 15, $"Lock-key text missing @{scale}x {key} {isOn}: {textPixels}px");
+        });
+    }
+
     // -------------------------------------------------------------- Dashboard
 
     [Theory]

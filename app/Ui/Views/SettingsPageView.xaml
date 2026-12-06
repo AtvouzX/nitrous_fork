@@ -238,6 +238,10 @@
 							<RowDefinition Height="Auto" />
 							<RowDefinition Height="8" />
 							<RowDefinition Height="Auto" />
+							<RowDefinition Height="8" />
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
+							<RowDefinition Height="Auto" />
 						</Grid.RowDefinitions>
 						<Grid.ColumnDefinitions>
 							<ColumnDefinition Width="*" />
@@ -381,6 +385,81 @@
 								          ToolTip="{Binding UseVendorGpuDefaultsTooltip}"
 								          VerticalAlignment="Center" Margin="6,0,0,0" />
 							</Grid>
+						</controls:ChamferCard>
+
+						<!-- Rule 7: Lock Key OSD (full width) -->
+						<controls:ChamferCard Grid.Row="8" Grid.Column="0" Grid.ColumnSpan="3" ChamferSize="4"
+						                      Background="{StaticResource Steel900Brush}"
+						                      BorderBrush="{StaticResource Steel700Brush}" BorderThickness="1"
+						                      Padding="10,8" Height="52">
+							<Grid>
+								<Grid.ColumnDefinitions>
+									<ColumnDefinition Width="*" />
+									<ColumnDefinition Width="Auto" />
+								</Grid.ColumnDefinitions>
+								<StackPanel Grid.Column="0" VerticalAlignment="Center">
+									<TextBlock Text="Lock Key OSD" Foreground="White"
+									           FontFamily="{StaticResource MonoFontFamily}" FontWeight="Bold" FontSize="11.5" />
+									<TextBlock Text="Caps/Num Lock overlay" Foreground="{StaticResource Steel400Brush}"
+									           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" Margin="0,2,0,0" />
+								</StackPanel>
+								<Button Grid.Column="1" x:Name="TogLockKeyOsd" Style="{StaticResource ChamferMiniToggleButtonStyle}"
+								        Tag="{Binding LockKeyOsdEnabled}"
+								        Command="{Binding ToggleLockKeyOsdCommand}"
+								        CommandParameter="Settings"
+								        IsEnabled="{Binding CanOperateAcerServices}"
+								        ToolTip="Show Caps Lock and Num Lock overlay via Nitrous. Turning ON stops and disables AcerQAAgentSvis / QASvc; turning OFF restores them."
+								        VerticalAlignment="Center" Margin="6,0,0,0" />
+							</Grid>
+						</controls:ChamferCard>
+
+						<!-- Inline Confirmation Banner for Lock Key OSD -->
+						<controls:ChamferCard x:Name="LockKeyOsdConfirmBanner" Grid.Row="9" Grid.Column="0" Grid.ColumnSpan="3"
+						                      ChamferSize="5" Background="Transparent"
+						                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
+						                      Margin="0,8,0,0" Padding="10,9"
+						                      Visibility="{Binding IsSettingsLockKeyOsdConfirmVisible, Converter={StaticResource BoolToVis}}">
+							<StackPanel>
+								<TextBlock Text="DISABLE ACER QUICK ACCESS OSD?"
+								           Foreground="{StaticResource Ember400Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}" FontSize="10" FontWeight="Bold" />
+								<TextBlock Text="{Binding LockKeyOsdConfirmMessage}"
+								           Foreground="{StaticResource Steel100Brush}"
+								           FontFamily="{StaticResource SansFontFamily}" FontSize="11"
+								           TextWrapping="Wrap" Margin="0,3,0,8" />
+								<StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+									<controls:ChamferButton x:Name="BtnConfirmLockKeyOsd"
+									                        Variant="Primary" ChamferSize="3" Height="26" Padding="12,0" Margin="0,0,6,0"
+									                        Content="ENABLE"
+									                        Command="{Binding ConfirmEnableLockKeyOsdCommand}" />
+									<controls:ChamferButton x:Name="BtnCancelLockKeyOsd"
+									                        Variant="Secondary" ChamferSize="3" Height="26" Padding="12,0"
+									                        Content="CANCEL"
+									                        Command="{Binding CancelEnableLockKeyOsdCommand}" />
+								</StackPanel>
+							</StackPanel>
+						</controls:ChamferCard>
+
+						<!-- Autostart Advisory Banner for Lock Key OSD -->
+						<controls:ChamferCard x:Name="LockKeyOsdAutostartBanner" Grid.Row="10" Grid.Column="0" Grid.ColumnSpan="3"
+						                      ChamferSize="5" Background="Transparent"
+						                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
+						                      Margin="0,8,0,0" Padding="10,9"
+						                      Visibility="{Binding ShowLockKeyOsdAutostartAdvisory, Converter={StaticResource BoolToVis}}">
+							<StackPanel>
+								<TextBlock Text="ENABLE RUN ON STARTUP"
+								           Foreground="{StaticResource Ember400Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}" FontSize="10" FontWeight="Bold" />
+								<TextBlock Text="Lock Key OSD runs from Nitrous in the tray. Turn on Startup so it stays active after reboot."
+								           Foreground="{StaticResource Steel100Brush}"
+								           FontFamily="{StaticResource SansFontFamily}" FontSize="11"
+								           TextWrapping="Wrap" Margin="0,3,0,8" />
+								<controls:ChamferButton x:Name="BtnEnableStartupForLockKeyOsd"
+								                        Variant="Secondary" ChamferSize="3" Height="26" Padding="12,0"
+								                        HorizontalAlignment="Right"
+								                        Content="ENABLE STARTUP"
+								                        Command="{Binding EnableStartupForLockKeyOsdCommand}" />
+							</StackPanel>
 						</controls:ChamferCard>
 					</Grid>
 				</StackPanel>

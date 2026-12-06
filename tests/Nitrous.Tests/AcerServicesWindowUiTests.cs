@@ -24,6 +24,7 @@ public class AcerServicesWindowUiTests
 
         public int StopCalls { get; private set; }
         public int RestoreCalls { get; private set; }
+        public bool FailStopAndDisable { get; set; }
 
         public IReadOnlyList<RawServiceSnapshot> GetTargetServiceSnapshots()
         {
@@ -37,7 +38,7 @@ public class AcerServicesWindowUiTests
         public bool StopAndDisable(string serviceName)
         {
             StopCalls++;
-            if (!Services.TryGetValue(serviceName, out var entry)) return false;
+            if (FailStopAndDisable || !Services.TryGetValue(serviceName, out var entry)) return false;
             Services[serviceName] = (entry.DisplayName, ServiceControllerStatus.Stopped, ServiceStartMode.Disabled);
             return true;
         }
@@ -383,5 +384,445 @@ public class AcerServicesWindowUiTests
             if (nested != null) return nested;
         }
         return null;
+    }
+
+    private static (int LockKeyOsd, string StartTypes) SnapshotLockKeyAndServiceSettings()
+    {
+        return (
+            SettingsManager.Get(DashboardViewModel.LockKeyOsdSettingKey, 0),
+            SettingsManager.GetString(AcerServiceManager.OriginalStartTypesSettingKey, string.Empty));
+    }
+
+    private static void RestoreLockKeyAndServiceSettings((int LockKeyOsd, string StartTypes) prior)
+    {
+        SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, prior.LockKeyOsd);
+        if (string.IsNullOrEmpty(prior.StartTypes))
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+        }
+        else
+        {
+            SettingsManager.Save(AcerServiceManager.OriginalStartTypesSettingKey, prior.StartTypes);
+        }
+    }
+
+    private static void PumpDispatcher()
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Loaded,
+            new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
+    }
+
+    private static void PumpUntilIdle(DashboardViewModel vm)
+    {
+        var deadline = Environment.TickCount64 + 3000;
+        while (vm.IsOperatingAcerServices && Environment.TickCount64 < deadline)
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+                System.Windows.Threading.DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            Thread.Sleep(5);
+        }
+        Assert.False(vm.IsOperatingAcerServices, "Timed out waiting for Acer service operation.");
+    }
+
+    [Fact]
+    public void SettingsPageView_And_AcerServicesWindow_ExposeLockKeyOsdControls_AndInspectorVisibilityTracksQaSelection()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["QASvc"] = ("Acer Quick Access Legacy", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                var settingsView = new SettingsPageView { DataContext = vm };
+                Assert.NotNull(settingsView.FindName("TogLockKeyOsd"));
+                var settingsBanner = Assert.IsType<Nitrous.Ui.Controls.ChamferCard>(settingsView.FindName("LockKeyOsdConfirmBanner"));
+                Assert.Equal(System.Windows.Media.Brushes.Transparent, settingsBanner.Background);
+                var settingsAutostartBanner = Assert.IsType<Nitrous.Ui.Controls.ChamferCard>(settingsView.FindName("LockKeyOsdAutostartBanner"));
+                Assert.Equal(System.Windows.Media.Brushes.Transparent, settingsAutostartBanner.Background);
+                Assert.NotNull(settingsView.FindName("BtnEnableStartupForLockKeyOsd"));
+                Assert.NotNull(settingsView.FindName("BtnConfirmLockKeyOsd"));
+                Assert.NotNull(settingsView.FindName("BtnCancelLockKeyOsd"));
+
+                var window = new AcerServicesWindow(vm);
+                try
+                {
+                    window.Show();
+                    PumpDispatcher();
+                    Assert.NotNull(window.TryFindResource("ChamferMiniToggleButtonStyle"));
+                    var stopAllBanner = Assert.IsType<Nitrous.Ui.Controls.ChamferCard>(window.FindName("StopAllConfirmBanner"));
+                    var servicesBanner = Assert.IsType<Nitrous.Ui.Controls.ChamferCard>(window.FindName("LockKeyOsdConfirmBanner"));
+                    var inspectorAutostart = Assert.IsType<Nitrous.Ui.Controls.ChamferCard>(window.FindName("InspectorAutostartAdvisory"));
+                    Assert.Equal(System.Windows.Media.Brushes.Transparent, stopAllBanner.Background);
+                    Assert.Equal(System.Windows.Media.Brushes.Transparent, servicesBanner.Background);
+                    Assert.Equal(System.Windows.Media.Brushes.Transparent, inspectorAutostart.Background);
+                    Assert.NotNull(window.FindName("BtnInspectorEnableStartup"));
+                    var inspectorRow = Assert.IsType<System.Windows.Controls.Border>(window.FindName("InspectorLockKeyOsdRow"));
+                    Assert.NotNull(window.FindName("BtnInspectorLockKeyOsd"));
+
+                    vm.SelectedAcerService = vm.AcerServicesList.First(s => s.ServiceName == "AASSvc");
+                    PumpDispatcher();
+                    Assert.False(vm.IsSelectedServiceQuickAccessOsd);
+                    Assert.Equal(Visibility.Collapsed, inspectorRow.Visibility);
+
+                    vm.SelectedAcerService = vm.AcerServicesList.First(s => s.ServiceName == "AcerQAAgentSvis");
+                    PumpDispatcher();
+                    Assert.True(vm.IsSelectedServiceQuickAccessOsd);
+                    Assert.Equal(Visibility.Visible, inspectorRow.Visibility);
+
+                    vm.SelectedAcerService = vm.AcerServicesList.First(s => s.ServiceName == "QASvc");
+                    PumpDispatcher();
+                    Assert.True(vm.IsSelectedServiceQuickAccessOsd);
+                    Assert.Equal(Visibility.Visible, inspectorRow.Visibility);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void LockKeyOsd_ConfirmCancelEnableAndDisableFlows_SyncQuickAccessServices()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["QASvc"] = ("Acer Quick Access Legacy", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                Assert.False(vm.LockKeyOsdEnabled);
+                Assert.False(vm.IsLockKeyOsdConfirmVisible);
+
+                // Toggle ON shows confirmation banner without mutating setting or services
+                vm.ToggleLockKeyOsdCommand.Execute(null);
+                Assert.True(vm.IsLockKeyOsdConfirmVisible);
+                Assert.Contains("AcerQAAgentSvis", vm.LockKeyOsdConfirmMessage);
+                Assert.False(vm.LockKeyOsdEnabled);
+                Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerQAAgentSvis"].Status);
+
+                // Cancel dismisses banner with no side effects
+                vm.CancelEnableLockKeyOsdCommand.Execute(null);
+                Assert.False(vm.IsLockKeyOsdConfirmVisible);
+                Assert.False(vm.LockKeyOsdEnabled);
+                Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerQAAgentSvis"].Status);
+
+                // Confirm stops & disables QA services (leaving AASSvc untouched) and sets LockKeyOsdEnabled = true
+                vm.ToggleLockKeyOsdCommand.Execute(null);
+                vm.ConfirmEnableLockKeyOsdCommand.Execute(null);
+                PumpUntilIdle(vm);
+
+                Assert.False(vm.IsLockKeyOsdConfirmVisible);
+                Assert.True(vm.LockKeyOsdEnabled);
+                Assert.Equal(1, SettingsManager.Get(DashboardViewModel.LockKeyOsdSettingKey, 0));
+                Assert.Equal(ServiceStartMode.Disabled, backend.Services["AcerQAAgentSvis"].StartType);
+                Assert.Equal(ServiceStartMode.Disabled, backend.Services["QASvc"].StartType);
+                Assert.Equal(ServiceStartMode.Automatic, backend.Services["AASSvc"].StartType);
+
+                // Toggle OFF disables LockKeyOsd and restores/starts QA services with saved StartTypes
+                vm.ToggleLockKeyOsdCommand.Execute(null);
+                PumpUntilIdle(vm);
+
+                Assert.False(vm.LockKeyOsdEnabled);
+                Assert.Equal(0, SettingsManager.Get(DashboardViewModel.LockKeyOsdSettingKey, 1));
+                Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerQAAgentSvis"].Status);
+                Assert.Equal(ServiceStartMode.Automatic, backend.Services["AcerQAAgentSvis"].StartType);
+                Assert.Equal(ServiceControllerStatus.Running, backend.Services["QASvc"].Status);
+                Assert.Equal(ServiceStartMode.Manual, backend.Services["QASvc"].StartType);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void AcerServiceActions_TwoWaySyncLockKeyOsd_OnlyWhenQaOsdServicesPresent()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                // 1. Single-service stop on AcerQAAgentSvis auto-enables LockKeyOsd
+                vm.ToggleSingleAcerServiceCommand.Execute("AcerQAAgentSvis");
+                PumpUntilIdle(vm);
+                Assert.True(vm.LockKeyOsdEnabled);
+
+                // 2. Single-service restore on AcerQAAgentSvis auto-disables LockKeyOsd
+                vm.ToggleSingleAcerServiceCommand.Execute("AcerQAAgentSvis");
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+
+                // 3. Stop Recommended auto-enables LockKeyOsd when QA service is present
+                vm.StopRecommendedAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.True(vm.LockKeyOsdEnabled);
+
+                // 4. Restore All auto-disables LockKeyOsd when QA service is present
+                vm.RestoreAllAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+
+                // 5. Stop All auto-enables LockKeyOsd when QA service is present
+                vm.RequestStopAllAcerServicesCommand.Execute(null);
+                Assert.True(vm.IsStopAllConfirmVisible);
+                vm.ConfirmStopAllAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.True(vm.LockKeyOsdEnabled);
+
+                // 6. When no QA service exists, stopping/restoring unrelated services does not mutate LockKeyOsd
+                backend.Services.Remove("AcerQAAgentSvis");
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+                SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+                vm.SyncLockKeyOsdState();
+                Assert.False(vm.LockKeyOsdEnabled);
+
+                vm.RestoreAllAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+
+                vm.StopRecommendedAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void LockKeyOsd_WhenQuickAccessStopFails_RemainsDisabledToAvoidDuplicateOsd_AndAllowsWhenNotInstalled()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                backend.FailStopAndDisable = true;
+
+                vm.ToggleLockKeyOsdCommand.Execute(null);
+                vm.ConfirmEnableLockKeyOsdCommand.Execute(null);
+                PumpUntilIdle(vm);
+
+                Assert.False(vm.LockKeyOsdEnabled);
+                Assert.Equal(0, SettingsManager.Get(DashboardViewModel.LockKeyOsdSettingKey, 1));
+
+                vm.ToggleSingleAcerServiceCommand.Execute("AcerQAAgentSvis");
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+
+                // When no QA service is installed, user can still enable Lock Key OSD
+                backend.Services.Remove("AcerQAAgentSvis");
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+                vm.ToggleLockKeyOsdCommand.Execute(null);
+                vm.ConfirmEnableLockKeyOsdCommand.Execute(null);
+                PumpUntilIdle(vm);
+
+                Assert.True(vm.LockKeyOsdEnabled);
+                Assert.Equal(1, SettingsManager.Get(DashboardViewModel.LockKeyOsdSettingKey, 0));
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void ServicePrompts_ScopeOwnerProperly_AndOnServicesWindowClosedPreservesSettingsPrompt()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                // Opening from Settings shows Settings banner only and survives AcerServicesWindow close
+                vm.ToggleLockKeyOsdCommand.Execute("Settings");
+                Assert.True(vm.IsLockKeyOsdConfirmVisible);
+                Assert.True(vm.IsSettingsLockKeyOsdConfirmVisible);
+                Assert.False(vm.IsServicesWindowLockKeyOsdConfirmVisible);
+
+                vm.OnServicesWindowClosed();
+                Assert.True(vm.IsSettingsLockKeyOsdConfirmVisible);
+
+                // Opening from ServicesWindow shows ServicesWindow banner only and clears on close
+                vm.ToggleLockKeyOsdCommand.Execute("ServicesWindow");
+                Assert.False(vm.IsSettingsLockKeyOsdConfirmVisible);
+                Assert.True(vm.IsServicesWindowLockKeyOsdConfirmVisible);
+
+                vm.OnServicesWindowClosed();
+                Assert.False(vm.IsLockKeyOsdConfirmVisible);
+                Assert.Equal(AcerServicePromptKind.None, vm.ActiveServicePrompt);
+
+                // RequestStopAll replaces any active prompt and clears on close
+                vm.ToggleLockKeyOsdCommand.Execute("Settings");
+                vm.RequestStopAllAcerServicesCommand.Execute(null);
+                Assert.False(vm.IsLockKeyOsdConfirmVisible);
+                Assert.True(vm.IsStopAllConfirmVisible);
+
+                vm.OnServicesWindowClosed();
+                Assert.False(vm.IsStopAllConfirmVisible);
+                Assert.Equal(AcerServicePromptKind.None, vm.ActiveServicePrompt);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void AcerServiceActions_WhenTriggeredBeforeInitialScan_SyncLockKeyOsdFromRefreshedState()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                // Do not pre-populate AcerServicesList before executing commands
+                using var vm = new DashboardViewModel();
+                Assert.Empty(vm.AcerServicesList);
+
+                vm.StopRecommendedAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.True(vm.LockKeyOsdEnabled);
+
+                vm.RestoreAllAcerServicesCommand.Execute(null);
+                PumpUntilIdle(vm);
+                Assert.False(vm.LockKeyOsdEnabled);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void LockKeyOsd_AutostartAdvisory_SuppressesBeforeScan_ShowsWhenStartupOff_AndHidesWhenStartupOn()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 1);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                Assert.True(vm.LockKeyOsdEnabled);
+
+                // Unchecked startup task (null) suppresses advisory to prevent startup flicker
+                Assert.False(vm.ShowLockKeyOsdAutostartAdvisory);
+
+                // Confirmed Startup OFF + Lock Key OSD ON -> advisory visible
+                vm.SetStartupTaskStateForTesting(false);
+                Assert.True(vm.ShowLockKeyOsdAutostartAdvisory);
+
+                // Turning Startup ON hides advisory
+                vm.SetStartupTaskStateForTesting(true);
+                Assert.False(vm.ShowLockKeyOsdAutostartAdvisory);
+
+                // Confirm prompt includes Startup advice only when Startup is not confirmed ON
+                SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+                vm.SyncLockKeyOsdState();
+
+                vm.SetStartupTaskStateForTesting(false);
+                vm.ToggleLockKeyOsdCommand.Execute("Settings");
+                Assert.Contains("Startup", vm.LockKeyOsdConfirmMessage);
+
+                vm.SetStartupTaskStateForTesting(true);
+                vm.ToggleLockKeyOsdCommand.Execute("Settings");
+                Assert.DoesNotContain("Startup", vm.LockKeyOsdConfirmMessage);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
     }
 }

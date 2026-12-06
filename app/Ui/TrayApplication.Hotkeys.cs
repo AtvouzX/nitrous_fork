@@ -154,4 +154,16 @@ public partial class TrayApplication
 
         _osd.ShowProfile($"{profile} MODE", osdColor, profile);
     }
+
+    internal void SyncLockKeyOsdSetting()
+    {
+        if (_nitroHook == null) return;
+        _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
+    }
+
+    public void TriggerLockKeyOsd(LockKeyKind key, bool isOn)
+    {
+        LastOsdLockKey = (key, isOn);
+        _osd.ShowLockKey(key, isOn);
+    }
 }

@@ -68,16 +68,28 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         }
     }
 
-    private bool _runOnStartup;
+    private bool? _startupTaskState;
 
     public bool RunOnStartup
     {
-        get => _runOnStartup;
+        get => _startupTaskState == true;
         set
         {
-            if (SetProperty(ref _runOnStartup, value))
+            if (_startupTaskState != value)
+            {
+                _startupTaskState = value;
                 StartupManager.ToggleStartupTask(value, Environment.ProcessPath ?? "");
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ShowLockKeyOsdAutostartAdvisory));
+            }
         }
+    }
+
+    internal void SetStartupTaskStateForTesting(bool? state)
+    {
+        _startupTaskState = state;
+        OnPropertyChanged(nameof(RunOnStartup));
+        OnPropertyChanged(nameof(ShowLockKeyOsdAutostartAdvisory));
     }
 
     private bool _isDebuggingEnabled;
@@ -234,8 +246,12 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                         }
                     }
 
-                    _runOnStartup = isTaskEnabled;
-                    OnPropertyChanged(nameof(RunOnStartup));
+                    if (_startupTaskState == null)
+                    {
+                        _startupTaskState = isTaskEnabled;
+                        OnPropertyChanged(nameof(RunOnStartup));
+                        OnPropertyChanged(nameof(ShowLockKeyOsdAutostartAdvisory));
+                    }
 
                     if (!_userMutatedPowerOrGpu && hasClocks)
                     {
@@ -388,6 +404,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FanWriteViewVisibility));
         RefreshPowerModeAvailability();
         RefreshWhisperState();
+        SyncLockKeyOsdState();
 
         var activeFan = Enum.TryParse(SettingsManager.Get("LastFanMode", "Auto"), out FanProfile f)
             ? f

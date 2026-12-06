@@ -44,7 +44,7 @@ public partial class AcerServicesWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        _viewModel.IsStopAllConfirmVisible = false;
+        _viewModel.OnServicesWindowClosed();
         base.OnClosed(e);
     }
 

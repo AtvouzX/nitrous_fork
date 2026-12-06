@@ -9,6 +9,13 @@ using Nitrous.Interop;
 
 namespace Nitrous.Managers;
 
+public enum AcerServiceState
+{
+    Running = 0,
+    StoppedEnabled = 1,
+    Disabled = 2,
+}
+
 public class AcerServiceInfo
 {
     public string ServiceName { get; set; } = string.Empty;
@@ -20,6 +27,11 @@ public class AcerServiceInfo
 
     public bool IsRunning => Status == ServiceControllerStatus.Running || Status == ServiceControllerStatus.StartPending;
     public bool IsDisabled => StartType == ServiceStartMode.Disabled;
+    public AcerServiceState State => IsRunning
+        ? AcerServiceState.Running
+        : IsDisabled
+            ? AcerServiceState.Disabled
+            : AcerServiceState.StoppedEnabled;
     public string ShortTitle => Metadata.ShortTitle;
     public string CategoryLabel => AcerServiceCatalog.GetCategoryLabel(Metadata.Category);
     public string StatusLabel => IsRunning ? "RUNNING" : "STOPPED";
@@ -174,12 +186,12 @@ public static class AcerServiceManager
                 items.Add(info);
 
                 summary.TotalFound++;
-                if (info.IsRunning) summary.RunningCount++;
-                if (info.IsDisabled) summary.DisabledCount++;
-                if (metadata.RecommendedOff && (info.IsRunning || !info.IsDisabled)) summary.RecommendedActionableCount++;
-                if (info.IsRunning || !info.IsDisabled) summary.AllActionableCount++;
-                if (!info.IsRunning || info.IsDisabled) summary.RestorableCount++;
-                if (metadata.Category == AcerServiceCategory.AiCamera && (info.IsRunning || !info.IsDisabled))
+                if (info.State == AcerServiceState.Running) summary.RunningCount++;
+                if (info.State == AcerServiceState.Disabled) summary.DisabledCount++;
+                if (metadata.RecommendedOff && info.State != AcerServiceState.Disabled) summary.RecommendedActionableCount++;
+                if (info.State != AcerServiceState.Disabled) summary.AllActionableCount++;
+                if (info.State != AcerServiceState.Running) summary.RestorableCount++;
+                if (metadata.Category == AcerServiceCategory.AiCamera && info.State != AcerServiceState.Disabled)
                     summary.AiCameraRunningCount++;
             }
 
@@ -207,6 +219,11 @@ public static class AcerServiceManager
     public static async Task StopAndDisableAllAsync()
     {
         await Task.Run(() => StopAndDisableFiltered(_ => true));
+    }
+
+    public static Task<bool> StopAndDisableQuickAccessOsdServicesAsync()
+    {
+        return Task.Run(() => StopAndDisableFiltered(meta => AcerServiceCatalog.IsQuickAccessOsdService(meta.ServiceName)));
     }
 
     public static async Task StopAndDisableSingleAsync(string serviceName)
@@ -264,55 +281,35 @@ public static class AcerServiceManager
 
     public static async Task RestoreAndStartAllAsync()
     {
-        await Task.Run(() =>
-        {
-            try
-            {
-                var snapshots = _backend.GetTargetServiceSnapshots();
-                var savedStartTypes = LoadOriginalStartTypes();
-                bool modified = false;
-
-                foreach (var snap in snapshots)
-                {
-                    uint restoreStartType = ResolveRestoreStartType(snap.ServiceName, savedStartTypes);
-                    if (_backend.RestoreAndStart(snap.ServiceName, restoreStartType))
-                    {
-                        if (savedStartTypes.Remove(snap.ServiceName))
-                        {
-                            modified = true;
-                        }
-                    }
-                }
-
-                if (modified)
-                {
-                    SaveOriginalStartTypes(savedStartTypes);
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to restore/start Acer services: {ex.Message}", "AcerService");
-            }
-        });
+        await Task.Run(() => RestoreAndStartFiltered(_ => true));
     }
 
-    private static void StopAndDisableFiltered(Func<AcerServiceMetadata, bool> predicate)
+    public static Task<bool> RestoreAndStartQuickAccessOsdServicesAsync()
+    {
+        return Task.Run(() => RestoreAndStartFiltered(AcerServiceCatalog.IsQuickAccessOsdService));
+    }
+
+    private static bool RestoreAndStartFiltered(Func<string, bool> predicate)
     {
         try
         {
             var snapshots = _backend.GetTargetServiceSnapshots();
             var savedStartTypes = LoadOriginalStartTypes();
             bool modified = false;
+            bool anySuccess = false;
 
             foreach (var snap in snapshots)
             {
-                var metadata = AcerServiceCatalog.GetMetadata(snap.ServiceName);
-                if (!predicate(metadata)) continue;
+                if (!predicate(snap.ServiceName)) continue;
 
-                bool recorded = RecordOriginalStartTypeIfUnset(snap.ServiceName, snap.StartType, savedStartTypes);
-                if (_backend.StopAndDisable(snap.ServiceName) && recorded)
+                uint restoreStartType = ResolveRestoreStartType(snap.ServiceName, savedStartTypes);
+                if (_backend.RestoreAndStart(snap.ServiceName, restoreStartType))
                 {
-                    modified = true;
+                    anySuccess = true;
+                    if (savedStartTypes.Remove(snap.ServiceName))
+                    {
+                        modified = true;
+                    }
                 }
             }
 
@@ -320,10 +317,52 @@ public static class AcerServiceManager
             {
                 SaveOriginalStartTypes(savedStartTypes);
             }
+
+            return anySuccess;
+        }
+        catch (Exception ex)
+        {
+            LogManager.Warn($"Failed to restore/start Acer services: {ex.Message}", "AcerService");
+            return false;
+        }
+    }
+
+    private static bool StopAndDisableFiltered(Func<AcerServiceMetadata, bool> predicate)
+    {
+        try
+        {
+            var snapshots = _backend.GetTargetServiceSnapshots();
+            var savedStartTypes = LoadOriginalStartTypes();
+            bool modified = false;
+            bool anySuccess = false;
+
+            foreach (var snap in snapshots)
+            {
+                var metadata = AcerServiceCatalog.GetMetadata(snap.ServiceName);
+                if (!predicate(metadata)) continue;
+
+                bool recorded = RecordOriginalStartTypeIfUnset(snap.ServiceName, snap.StartType, savedStartTypes);
+                if (_backend.StopAndDisable(snap.ServiceName))
+                {
+                    anySuccess = true;
+                    if (recorded)
+                    {
+                        modified = true;
+                    }
+                }
+            }
+
+            if (modified)
+            {
+                SaveOriginalStartTypes(savedStartTypes);
+            }
+
+            return anySuccess;
         }
         catch (Exception ex)
         {
             LogManager.Warn($"Failed to stop/disable filtered Acer services: {ex.Message}", "AcerService");
+            return false;
         }
     }
 

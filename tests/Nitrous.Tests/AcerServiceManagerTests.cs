@@ -334,4 +334,95 @@ public class AcerServiceManagerTests
             RestoreOriginalStartTypesSetting(prior);
         }
     }
+
+    [Fact]
+    public void Catalog_IsQuickAccessOsdService_MatchesOnlyQaOsdServices()
+    {
+        Assert.True(AcerServiceCatalog.IsQuickAccessOsdService("AcerQAAgentSvis"));
+        Assert.True(AcerServiceCatalog.IsQuickAccessOsdService("acerqaagentsvis"));
+        Assert.True(AcerServiceCatalog.IsQuickAccessOsdService("QASvc"));
+        Assert.False(AcerServiceCatalog.IsQuickAccessOsdService("AASSvc"));
+        Assert.False(AcerServiceCatalog.IsQuickAccessOsdService(null));
+
+        Assert.Contains("OSD", AcerServiceCatalog.GetMetadata("AcerQAAgentSvis").NitrousCoverage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("OSD", AcerServiceCatalog.GetMetadata("QASvc").NitrousCoverage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task QuickAccessOsdHelpers_StopAndRestoreOnlyQaServices_AndHandleMissingGracefully()
+    {
+        string prior = SnapshotOriginalStartTypesSetting();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["QASvc"] = ("Acer Quick Access Legacy", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            bool stopped = await AcerServiceManager.StopAndDisableQuickAccessOsdServicesAsync();
+            Assert.True(stopped);
+            Assert.Equal(ServiceStartMode.Disabled, backend.Services["AcerQAAgentSvis"].StartType);
+            Assert.Equal(ServiceStartMode.Disabled, backend.Services["QASvc"].StartType);
+            Assert.Equal(ServiceStartMode.Automatic, backend.Services["AASSvc"].StartType);
+
+            var saved = AcerServiceManager.LoadOriginalStartTypes();
+            Assert.Equal(Advapi32.SERVICE_AUTO_START, saved["AcerQAAgentSvis"]);
+            Assert.Equal(Advapi32.SERVICE_DEMAND_START, saved["QASvc"]);
+
+            bool restored = await AcerServiceManager.RestoreAndStartQuickAccessOsdServicesAsync();
+            Assert.True(restored);
+            Assert.Equal(ServiceStartMode.Automatic, backend.Services["AcerQAAgentSvis"].StartType);
+            Assert.Equal(ServiceStartMode.Manual, backend.Services["QASvc"].StartType);
+            Assert.Empty(AcerServiceManager.LoadOriginalStartTypes());
+
+            // Missing QA services return false without throwing
+            backend.Services.Remove("AcerQAAgentSvis");
+            backend.Services.Remove("QASvc");
+            Assert.False(await AcerServiceManager.StopAndDisableQuickAccessOsdServicesAsync());
+            Assert.False(await AcerServiceManager.RestoreAndStartQuickAccessOsdServicesAsync());
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreOriginalStartTypesSetting(prior);
+        }
+    }
+
+    [Fact]
+    public void AcerServiceInfo_State_MapsRunningStoppedEnabledAndDisabledExplicitly()
+    {
+        var prior = SnapshotOriginalStartTypesSetting();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Running Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerEZSvc"] = ("Stopped Manual Service", ServiceControllerStatus.Stopped, ServiceStartMode.Manual);
+        backend.Services["QASvc"] = ("Disabled Service", ServiceControllerStatus.Stopped, ServiceStartMode.Disabled);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            var summary = AcerServiceManager.GetServiceSummary();
+            var running = summary.Services.Single(s => s.ServiceName == "AASSvc");
+            var stoppedEnabled = summary.Services.Single(s => s.ServiceName == "AcerEZSvc");
+            var disabled = summary.Services.Single(s => s.ServiceName == "QASvc");
+
+            Assert.Equal(AcerServiceState.Running, running.State);
+            Assert.Equal(AcerServiceState.StoppedEnabled, stoppedEnabled.State);
+            Assert.Equal(AcerServiceState.Disabled, disabled.State);
+
+            Assert.Equal(1, summary.RunningCount);
+            Assert.Equal(1, summary.DisabledCount);
+            Assert.Equal(2, summary.AllActionableCount);
+            Assert.Equal(2, summary.RestorableCount);
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreOriginalStartTypesSetting(prior);
+        }
+    }
 }

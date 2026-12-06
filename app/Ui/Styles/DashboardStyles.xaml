@@ -520,6 +520,64 @@
 		</Setter>
 	</Style>
 
+	<!-- One-way Button counterpart of ChamferMiniToggleStyle driven by Tag (bool) -->
+	<Style x:Key="ChamferMiniToggleButtonStyle" TargetType="Button">
+		<Setter Property="Cursor" Value="Hand" />
+		<Setter Property="FontFamily" Value="{StaticResource MonoFontFamily}" />
+		<Setter Property="FontSize" Value="8.5" />
+		<Setter Property="FontWeight" Value="Bold" />
+		<Setter Property="FocusVisualStyle" Value="{x:Null}" />
+		<Setter Property="SnapsToDevicePixels" Value="True" />
+		<Setter Property="Template">
+			<Setter.Value>
+				<ControlTemplate TargetType="Button">
+					<Grid Width="36" Height="20" SnapsToDevicePixels="True">
+						<Path x:Name="MiniFrame"
+						      Data="M 0.5,0.5 L 32.5,0.5 35.5,3.5 35.5,19.5 3.5,19.5 0.5,16.5 Z"
+						      Fill="{StaticResource Steel850Brush}"
+						      Stroke="{StaticResource Steel700Brush}"
+						      StrokeThickness="1"
+						      SnapsToDevicePixels="True" />
+						<TextBlock x:Name="MiniText" Text="OFF"
+						           Foreground="{StaticResource Steel400Brush}"
+						           FontFamily="{StaticResource MonoFontFamily}"
+						           FontSize="8.5" FontWeight="Bold"
+						           HorizontalAlignment="Center" VerticalAlignment="Center" />
+					</Grid>
+					<ControlTemplate.Triggers>
+						<DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+							<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Ember500Brush}" />
+							<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Ember600Brush}" />
+							<Setter TargetName="MiniText" Property="Text" Value="ON" />
+							<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel950Brush}" />
+						</DataTrigger>
+						<MultiDataTrigger>
+							<MultiDataTrigger.Conditions>
+								<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+								<Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="False" />
+							</MultiDataTrigger.Conditions>
+							<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Steel500Brush}" />
+							<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Steel800Brush}" />
+							<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel200Brush}" />
+						</MultiDataTrigger>
+						<MultiDataTrigger>
+							<MultiDataTrigger.Conditions>
+								<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+								<Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True" />
+							</MultiDataTrigger.Conditions>
+							<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Ember400Brush}" />
+							<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Ember500Brush}" />
+						</MultiDataTrigger>
+						<Trigger Property="IsEnabled" Value="False">
+							<Setter Property="Opacity" Value="0.3" />
+							<Setter Property="Cursor" Value="Arrow" />
+						</Trigger>
+					</ControlTemplate.Triggers>
+				</ControlTemplate>
+			</Setter.Value>
+		</Setter>
+	</Style>
+
 	<!-- ===================================================================== -->
 	<!-- 4. ANVIL SLIDER STYLE (Zero Radius)                                   -->
 	<!-- Reference: input[type=range].anvil-slider in ignite.html              -->

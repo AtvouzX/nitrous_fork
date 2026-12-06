@@ -66,9 +66,20 @@ public partial class OsdForm
         // 3. Corner accents fading in toward the top-right and bottom-left cuts
         DrawCornerAccents(g, width, height);
 
-        // 4. Divider, per-profile icon, two-line text (all fully opaque)
+        // 4. Divider, per-profile or lock-key icon, two-line text (all fully opaque)
         DrawDivider(g);
-        DrawProfileIcon(g, _layout.IconBounds, _accentColor, _activeProfile);
+        switch (_payload.ContentKind)
+        {
+            case OsdContentKind.CapsLock:
+                DrawCapsLockIcon(g, _layout.IconBounds, _payload.Accent);
+                break;
+            case OsdContentKind.NumLock:
+                DrawNumLockIcon(g, _layout.IconBounds, _payload.Accent);
+                break;
+            default:
+                DrawProfileIcon(g, _layout.IconBounds, _payload.Accent, _payload.Profile);
+                break;
+        }
         DrawText(g);
     }
 
@@ -79,11 +90,12 @@ public partial class OsdForm
         float drop = _layout.CornerAccentDrop;
         float inset = 2.5f;
         float w = 4f;
+        Color accent = _payload.Accent;
 
         // Top-right: top edge into the slant into the right edge
         using (var trBrush = new LinearGradientBrush(
             new PointF(width - c - run, 0), new PointF(width, 0),
-            Color.FromArgb(51, _accentColor), _accentColor))
+            Color.FromArgb(51, accent), accent))
         using (var trPen = new Pen(trBrush, w)
         {
             LineJoin = LineJoin.Round,
@@ -103,7 +115,7 @@ public partial class OsdForm
         // Bottom-left: mirror of the above
         using (var blBrush = new LinearGradientBrush(
             new PointF(0, height), new PointF(c + run, height),
-            Color.FromArgb(51, _accentColor), _accentColor))
+            Color.FromArgb(51, accent), accent))
         using (var blPen = new Pen(blBrush, w)
         {
             LineJoin = LineJoin.Round,
@@ -160,10 +172,13 @@ public partial class OsdForm
         var subShadow = subRect; subShadow.Offset(1, 1);
         var titleShadow = titleRect; titleShadow.Offset(1, 1);
 
+        var subBrush = _payload.IsDimmedText ? _dimSubtitleBrush : _subtitleBrush;
+        var titleBrush = _payload.IsDimmedText ? _dimTitleBrush : _titleBrush;
+
         g.DrawString("NITROUS", _subtitleFont, _shadowBrush, subShadow, _textFormat);
-        g.DrawString("NITROUS", _subtitleFont, _subtitleBrush, subRect, _textFormat);
-        g.DrawString(_profileText, _titleFont, _shadowBrush, titleShadow, _textFormat);
-        g.DrawString(_profileText, _titleFont, _titleBrush, titleRect, _textFormat);
+        g.DrawString("NITROUS", _subtitleFont, subBrush, subRect, _textFormat);
+        g.DrawString(_payload.Text, _titleFont, _shadowBrush, titleShadow, _textFormat);
+        g.DrawString(_payload.Text, _titleFont, titleBrush, titleRect, _textFormat);
     }
 
     // Builds the 8-point forged path (all four corners cut) from the reference clip-path.
@@ -352,5 +367,87 @@ public partial class OsdForm
 
         using var brush = new SolidBrush(color);
         g.FillPath(brush, path);
+    }
+
+    private static void DrawCapsLockIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        // 24x24 viewBox matching reference HTML SVG
+        ReadOnlySpan<(float U, float V)> arrowUnits =
+        [
+            (12f, 2.6f),
+            (18.9f, 9.5f),
+            (14.7f, 9.5f),
+            (14.7f, 13.4f),
+            (9.3f, 13.4f),
+            (9.3f, 9.5f),
+            (5.1f, 9.5f)
+        ];
+
+        var pts = new PointF[arrowUnits.Length];
+        for (int i = 0; i < arrowUnits.Length; i++)
+        {
+            pts[i] = new PointF(
+                bounds.X + (arrowUnits[i].U / 24f) * bounds.Width,
+                bounds.Y + (arrowUnits[i].V / 24f) * bounds.Height);
+        }
+
+        using var brush = new SolidBrush(color);
+        g.FillPolygon(brush, pts);
+
+        var barRect = new RectangleF(
+            bounds.X + (5f / 24f) * bounds.Width,
+            bounds.Y + (16.1f / 24f) * bounds.Height,
+            (14f / 24f) * bounds.Width,
+            (3.6f / 24f) * bounds.Height);
+        float rx = (1.8f / 24f) * Math.Min(bounds.Width, bounds.Height);
+
+        using var barPath = new GraphicsPath();
+        AddRoundedRect(barPath, barRect, rx);
+        g.FillPath(brush, barPath);
+    }
+
+    private static void DrawNumLockIcon(Graphics g, Rectangle bounds, Color color)
+    {
+        // 3x3 rounded-square grid (24x24 viewBox)
+        ReadOnlySpan<float> coords = [3.4f, 9.65f, 15.9f];
+        float w = (4.7f / 24f) * bounds.Width;
+        float h = (4.7f / 24f) * bounds.Height;
+        float rx = (1.1f / 24f) * Math.Min(bounds.Width, bounds.Height);
+
+        using var brush = new SolidBrush(color);
+        using var path = new GraphicsPath();
+
+        foreach (float u in coords)
+        {
+            foreach (float v in coords)
+            {
+                var cell = new RectangleF(
+                    bounds.X + (u / 24f) * bounds.Width,
+                    bounds.Y + (v / 24f) * bounds.Height,
+                    w,
+                    h);
+                AddRoundedRect(path, cell, rx);
+            }
+        }
+
+        g.FillPath(brush, path);
+    }
+
+    private static void AddRoundedRect(GraphicsPath path, RectangleF rect, float radius)
+    {
+        float r = Math.Clamp(radius, 0f, Math.Min(rect.Width, rect.Height) / 2f);
+        if (r <= 0.01f)
+        {
+            path.AddRectangle(rect);
+            return;
+        }
+
+        float d = r * 2f;
+        path.StartFigure();
+        path.AddArc(rect.Left, rect.Top, d, d, 180, 90);
+        path.AddArc(rect.Right - d, rect.Top, d, d, 270, 90);
+        path.AddArc(rect.Right - d, rect.Bottom - d, d, d, 0, 90);
+        path.AddArc(rect.Left, rect.Bottom - d, d, d, 90, 90);
+        path.CloseFigure();
     }
 }

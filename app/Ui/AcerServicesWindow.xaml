@@ -59,61 +59,6 @@
 					</Setter.Value>
 				</Setter>
 			</Style>
-
-			<!-- Chamfered one-way ON/OFF badge button driven strictly by IsRunning -->
-			<Style x:Key="ServiceToggleButtonStyle" TargetType="Button">
-				<Setter Property="Cursor" Value="Hand" />
-				<Setter Property="FocusVisualStyle" Value="{x:Null}" />
-				<Setter Property="SnapsToDevicePixels" Value="True" />
-				<Setter Property="Template">
-					<Setter.Value>
-						<ControlTemplate TargetType="Button">
-							<Grid Width="38" Height="20" SnapsToDevicePixels="True">
-								<Path x:Name="MiniFrame"
-								      Data="M 0.5,0.5 L 34.5,0.5 37.5,3.5 37.5,19.5 3.5,19.5 0.5,16.5 Z"
-								      Fill="{StaticResource Steel850Brush}"
-								      Stroke="{StaticResource Steel600Brush}"
-								      StrokeThickness="1"
-								      SnapsToDevicePixels="True" />
-								<TextBlock x:Name="MiniText" Text="OFF"
-								           Foreground="{StaticResource Steel400Brush}"
-								           FontFamily="{StaticResource MonoFontFamily}"
-								           FontSize="8.5" FontWeight="Bold"
-								           HorizontalAlignment="Center" VerticalAlignment="Center" />
-							</Grid>
-							<ControlTemplate.Triggers>
-								<DataTrigger Binding="{Binding IsRunning}" Value="True">
-									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Ember500Brush}" />
-									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Ember600Brush}" />
-									<Setter TargetName="MiniText" Property="Text" Value="ON" />
-									<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel950Brush}" />
-								</DataTrigger>
-								<MultiDataTrigger>
-									<MultiDataTrigger.Conditions>
-										<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-										<Condition Binding="{Binding IsRunning}" Value="False" />
-									</MultiDataTrigger.Conditions>
-									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Steel800Brush}" />
-									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Steel400Brush}" />
-									<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel100Brush}" />
-								</MultiDataTrigger>
-								<MultiDataTrigger>
-									<MultiDataTrigger.Conditions>
-										<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-										<Condition Binding="{Binding IsRunning}" Value="True" />
-									</MultiDataTrigger.Conditions>
-									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Ember400Brush}" />
-									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Ember500Brush}" />
-								</MultiDataTrigger>
-								<Trigger Property="IsEnabled" Value="False">
-									<Setter Property="Opacity" Value="0.35" />
-									<Setter Property="Cursor" Value="Arrow" />
-								</Trigger>
-							</ControlTemplate.Triggers>
-						</ControlTemplate>
-					</Setter.Value>
-				</Setter>
-			</Style>
 		</ResourceDictionary>
 	</Window.Resources>
 
@@ -218,38 +163,72 @@
 					</Grid>
 				</controls:ChamferCard>
 
-				<!-- Row 1: Inline Stop-All Confirmation Banner -->
-				<controls:ChamferCard x:Name="StopAllConfirmBanner" Grid.Row="1" ChamferSize="5"
-				                      Background="{StaticResource Ember900Brush}"
-				                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
-				                      Margin="0,0,0,10" Padding="12,9,12,9"
-				                      Visibility="{Binding IsStopAllConfirmVisible, Converter={StaticResource BoolToVis}}">
-					<Grid>
-						<Grid.ColumnDefinitions>
-							<ColumnDefinition Width="*" />
-							<ColumnDefinition Width="Auto" />
-						</Grid.ColumnDefinitions>
-						<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-							<TextBlock Text="CONFIRM STOP ALL ACER SERVICES"
-							           Foreground="{StaticResource Ember400Brush}"
-							           FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" FontWeight="Bold" />
-							<TextBlock Text="{Binding StopAllConfirmMessage}"
-							           Foreground="{StaticResource Steel100Brush}"
-							           FontFamily="{StaticResource SansFontFamily}" FontSize="11.5"
-							           TextWrapping="Wrap" Margin="0,3,0,0" />
-						</StackPanel>
-						<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-							<controls:ChamferButton x:Name="BtnConfirmStopAll"
-							                        Variant="Primary" ChamferSize="3" Height="28" Padding="12,0" Margin="0,0,6,0"
-							                        Content="CONFIRM STOP ALL"
-							                        Command="{Binding ConfirmStopAllAcerServicesCommand}" />
-							<controls:ChamferButton x:Name="BtnCancelStopAll"
-							                        Variant="Secondary" ChamferSize="3" Height="28" Padding="12,0"
-							                        Content="CANCEL"
-							                        Command="{Binding CancelStopAllAcerServicesCommand}" />
-						</StackPanel>
-					</Grid>
-				</controls:ChamferCard>
+				<!-- Row 1: Inline Confirmation Banners -->
+				<StackPanel Grid.Row="1">
+					<controls:ChamferCard x:Name="StopAllConfirmBanner" ChamferSize="5"
+					                      Background="Transparent"
+					                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
+					                      Margin="0,0,0,10" Padding="12,9,12,9"
+					                      Visibility="{Binding IsStopAllConfirmVisible, Converter={StaticResource BoolToVis}}">
+						<Grid>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="*" />
+								<ColumnDefinition Width="Auto" />
+							</Grid.ColumnDefinitions>
+							<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+								<TextBlock Text="CONFIRM STOP ALL ACER SERVICES"
+								           Foreground="{StaticResource Ember400Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" FontWeight="Bold" />
+								<TextBlock Text="{Binding StopAllConfirmMessage}"
+								           Foreground="{StaticResource Steel100Brush}"
+								           FontFamily="{StaticResource SansFontFamily}" FontSize="11.5"
+								           TextWrapping="Wrap" Margin="0,3,0,0" />
+							</StackPanel>
+							<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+								<controls:ChamferButton x:Name="BtnConfirmStopAll"
+								                        Variant="Primary" ChamferSize="3" Height="28" Padding="12,0" Margin="0,0,6,0"
+								                        Content="CONFIRM STOP ALL"
+								                        Command="{Binding ConfirmStopAllAcerServicesCommand}" />
+								<controls:ChamferButton x:Name="BtnCancelStopAll"
+								                        Variant="Secondary" ChamferSize="3" Height="28" Padding="12,0"
+								                        Content="CANCEL"
+								                        Command="{Binding CancelStopAllAcerServicesCommand}" />
+							</StackPanel>
+						</Grid>
+					</controls:ChamferCard>
+
+					<controls:ChamferCard x:Name="LockKeyOsdConfirmBanner" ChamferSize="5"
+					                      Background="Transparent"
+					                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
+					                      Margin="0,0,0,10" Padding="12,9,12,9"
+					                      Visibility="{Binding IsServicesWindowLockKeyOsdConfirmVisible, Converter={StaticResource BoolToVis}}">
+						<Grid>
+							<Grid.ColumnDefinitions>
+								<ColumnDefinition Width="*" />
+								<ColumnDefinition Width="Auto" />
+							</Grid.ColumnDefinitions>
+							<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+								<TextBlock Text="DISABLE ACER QUICK ACCESS OSD?"
+								           Foreground="{StaticResource Ember400Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}" FontSize="10.5" FontWeight="Bold" />
+								<TextBlock Text="{Binding LockKeyOsdConfirmMessage}"
+								           Foreground="{StaticResource Steel100Brush}"
+								           FontFamily="{StaticResource SansFontFamily}" FontSize="11.5"
+								           TextWrapping="Wrap" Margin="0,3,0,0" />
+							</StackPanel>
+							<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+								<controls:ChamferButton x:Name="BtnConfirmLockKeyOsd"
+								                        Variant="Primary" ChamferSize="3" Height="28" Padding="12,0" Margin="0,0,6,0"
+								                        Content="ENABLE"
+								                        Command="{Binding ConfirmEnableLockKeyOsdCommand}" />
+								<controls:ChamferButton x:Name="BtnCancelLockKeyOsd"
+								                        Variant="Secondary" ChamferSize="3" Height="28" Padding="12,0"
+								                        Content="CANCEL"
+								                        Command="{Binding CancelEnableLockKeyOsdCommand}" />
+							</StackPanel>
+						</Grid>
+					</controls:ChamferCard>
+				</StackPanel>
 
 				<!-- Row 2: Master-Detail Split -->
 				<Grid Grid.Row="2">
@@ -337,7 +316,8 @@
 													</TextBlock.Style>
 												</TextBlock>
 
-												<Button Style="{StaticResource ServiceToggleButtonStyle}"
+												<Button Style="{StaticResource ChamferMiniToggleButtonStyle}"
+												        Tag="{Binding IsRunning}"
 												        Command="{Binding DataContext.ToggleSingleAcerServiceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
 												        CommandParameter="{Binding}"
 												        IsEnabled="{Binding DataContext.CanOperateAcerServices, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -555,6 +535,63 @@
 												           FontFamily="{StaticResource SansFontFamily}" FontSize="12"
 												           LineHeight="18" TextWrapping="Wrap" />
 											</Grid>
+										</Border>
+
+										<Border x:Name="InspectorLockKeyOsdRow"
+										        BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10"
+										        Visibility="{Binding IsSelectedServiceQuickAccessOsd, Converter={StaticResource BoolToVis}}">
+											<StackPanel>
+												<Grid>
+													<Grid.ColumnDefinitions>
+														<ColumnDefinition Width="108" />
+														<ColumnDefinition Width="*" />
+														<ColumnDefinition Width="Auto" />
+													</Grid.ColumnDefinitions>
+													<TextBlock Grid.Column="0" Text="LOCK KEY OSD"
+													           Foreground="{StaticResource Ember400Brush}"
+													           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold"
+													           VerticalAlignment="Center" Margin="0,0,8,0" />
+													<TextBlock Grid.Column="1" Text="Handle Caps Lock &amp; Num Lock overlay in Nitrous"
+													           Foreground="{StaticResource Steel200Brush}"
+													           FontFamily="{StaticResource SansFontFamily}" FontSize="12"
+													           TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,10,0" />
+													<Button Grid.Column="2" x:Name="BtnInspectorLockKeyOsd"
+													        Style="{StaticResource ChamferMiniToggleButtonStyle}"
+													        Tag="{Binding LockKeyOsdEnabled}"
+													        Command="{Binding ToggleLockKeyOsdCommand}"
+													        CommandParameter="ServicesWindow"
+													        IsEnabled="{Binding CanOperateAcerServices}"
+													        VerticalAlignment="Center"
+													        ToolTip="Toggle Nitrous Caps/Num Lock OSD in place of Acer Quick Access OSD." />
+												</Grid>
+
+												<controls:ChamferCard x:Name="InspectorAutostartAdvisory"
+												                      ChamferSize="4" Background="Transparent"
+												                      BorderBrush="{StaticResource Ember500Brush}" BorderThickness="1"
+												                      Margin="0,10,0,0" Padding="10,8"
+												                      Visibility="{Binding ShowLockKeyOsdAutostartAdvisory, Converter={StaticResource BoolToVis}}">
+													<Grid>
+														<Grid.ColumnDefinitions>
+															<ColumnDefinition Width="*" />
+															<ColumnDefinition Width="Auto" />
+														</Grid.ColumnDefinitions>
+														<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+															<TextBlock Text="ENABLE RUN ON STARTUP"
+															           Foreground="{StaticResource Ember400Brush}"
+															           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold" />
+															<TextBlock Text="Lock Key OSD runs from Nitrous in the tray. Turn on Startup so it stays active after reboot."
+															           Foreground="{StaticResource Steel100Brush}"
+															           FontFamily="{StaticResource SansFontFamily}" FontSize="11"
+															           TextWrapping="Wrap" Margin="0,2,0,0" />
+														</StackPanel>
+														<controls:ChamferButton Grid.Column="1" x:Name="BtnInspectorEnableStartup"
+														                        Variant="Secondary" ChamferSize="3" Height="26" Padding="12,0"
+														                        VerticalAlignment="Center"
+														                        Content="ENABLE STARTUP"
+														                        Command="{Binding EnableStartupForLockKeyOsdCommand}" />
+													</Grid>
+												</controls:ChamferCard>
+											</StackPanel>
 										</Border>
 									</StackPanel>
 								</ScrollViewer>

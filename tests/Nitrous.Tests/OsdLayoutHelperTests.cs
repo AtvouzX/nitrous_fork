@@ -86,4 +86,16 @@ public class OsdLayoutHelperTests
         Assert.Equal(new Rectangle(90, 28, 3, 50), layout.DividerRect);
         Assert.Equal(new Rectangle(113, 0, 165, 106), layout.TextRect);
     }
+
+    [Fact]
+    public void Compute_WithCompactMinWidth_ClampsNarrowContentTo190AndPreservesHeight()
+    {
+        var layout96 = OsdLayoutHelper.Compute(1.0, 60, OsdLayoutHelper.BaseCompactMinWidth);
+        Assert.Equal(new Size(190, 85), layout96.FormSize);
+        Assert.Equal(19, layout96.Chamfer);
+
+        var layout150 = OsdLayoutHelper.Compute(1.5, 80, OsdLayoutHelper.BaseCompactMinWidth);
+        Assert.Equal(new Size(285, 128), layout150.FormSize);
+        Assert.Equal(29, layout150.Chamfer);
+    }
 }

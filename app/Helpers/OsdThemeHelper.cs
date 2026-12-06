@@ -15,6 +15,9 @@ public static class OsdThemeHelper
     public static Color InnerBorder => Color.FromArgb(0x22, 0x22, 0x22);
     public static Color SubtitleText => Color.FromArgb(0xB3, 0xB3, 0xB3);
     public static Color TitleText => Color.White;
+    public static Color LockOffAccent => Color.FromArgb(0x6B, 0x70, 0x78);
+    public static Color LockOffTitleText => Color.FromArgb(0xC6, 0xCB, 0xD1);
+    public static Color LockOffSubtitleText => Color.FromArgb(0x8D, 0x93, 0x9A);
 
     public static Color GetAccent(PowerProfile profile) => profile switch
     {
@@ -25,4 +28,15 @@ public static class OsdThemeHelper
         PowerProfile.Turbo => Color.FromArgb(0xA8, 0x5D, 0xB0),
         _ => Color.White
     };
+
+    public static Color GetLockKeyAccent(LockKeyKind key, bool isOn)
+    {
+        if (!isOn) return LockOffAccent;
+        return key switch
+        {
+            LockKeyKind.CapsLock => Color.FromArgb(0xE6, 0x75, 0x36),
+            LockKeyKind.NumLock => Color.FromArgb(0x4A, 0xA3, 0xBA),
+            _ => Color.White
+        };
+    }
 }
