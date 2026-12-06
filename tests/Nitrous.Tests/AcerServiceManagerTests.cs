@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.ServiceProcess;
+using System.Threading.Tasks;
+using Nitrous.Interop;
 using Nitrous.Managers;
 using Xunit;
 
@@ -8,6 +11,58 @@ namespace Nitrous.Tests;
 
 public class AcerServiceManagerTests
 {
+    private sealed class FakeAcerServiceBackend : IAcerServiceBackend
+    {
+        public readonly Dictionary<string, (string DisplayName, ServiceControllerStatus Status, ServiceStartMode StartType)> Services =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        public bool FailStopAndDisable { get; set; }
+        public bool FailRestoreAndStart { get; set; }
+
+        public IReadOnlyList<RawServiceSnapshot> GetTargetServiceSnapshots()
+        {
+            return Services.Select(kvp => new RawServiceSnapshot(
+                kvp.Key,
+                kvp.Value.DisplayName,
+                kvp.Value.Status,
+                kvp.Value.StartType)).ToList();
+        }
+
+        public bool StopAndDisable(string serviceName)
+        {
+            if (FailStopAndDisable || !Services.TryGetValue(serviceName, out var entry)) return false;
+            Services[serviceName] = (entry.DisplayName, ServiceControllerStatus.Stopped, ServiceStartMode.Disabled);
+            return true;
+        }
+
+        public bool RestoreAndStart(string serviceName, uint startType)
+        {
+            if (FailRestoreAndStart || !Services.TryGetValue(serviceName, out var entry)) return false;
+            var mode = startType == Advapi32.SERVICE_DEMAND_START
+                ? ServiceStartMode.Manual
+                : ServiceStartMode.Automatic;
+            Services[serviceName] = (entry.DisplayName, ServiceControllerStatus.Running, mode);
+            return true;
+        }
+    }
+
+    private static string SnapshotOriginalStartTypesSetting()
+    {
+        return SettingsManager.GetString(AcerServiceManager.OriginalStartTypesSettingKey, string.Empty);
+    }
+
+    private static void RestoreOriginalStartTypesSetting(string prior)
+    {
+        if (string.IsNullOrEmpty(prior))
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+        }
+        else
+        {
+            SettingsManager.Save(AcerServiceManager.OriginalStartTypesSettingKey, prior);
+        }
+    }
+
     [Fact]
     public void GetServiceSummary_ReturnsValidSummary()
     {
@@ -17,12 +72,12 @@ public class AcerServiceManagerTests
         // Assert
         Assert.NotNull(summary);
         Assert.NotNull(summary.Services);
-        
+
         // Since test environments vary, we can only assert boundaries
         Assert.True(summary.TotalFound >= 0);
         Assert.True(summary.RunningCount >= 0);
         Assert.True(summary.RunningCount <= summary.TotalFound);
-        
+
         // Ensure that any returned service matches the TargetServices list
         foreach (var svc in summary.Services)
         {
@@ -101,5 +156,182 @@ public class AcerServiceManagerTests
     {
         var ex = await Record.ExceptionAsync(() => AcerServiceManager.StopAndDisableSingleAsync("Nitrous_Test_NonExistentService_404"));
         Assert.Null(ex);
+    }
+
+    [Fact]
+    public void Catalog_CoversAll21TargetServices_WithCompleteMetadata_IncludesQASvc_ExcludesDtsApo4Service()
+    {
+        Assert.Equal(21, AcerServiceManager.TargetServices.Length);
+        Assert.Equal(21, AcerServiceCatalog.All.Count);
+        Assert.Contains("QASvc", AcerServiceManager.TargetServices, StringComparer.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DtsApo4Service", AcerServiceManager.TargetServices, StringComparer.OrdinalIgnoreCase);
+
+        foreach (string name in AcerServiceManager.TargetServices)
+        {
+            var meta = AcerServiceCatalog.GetMetadata(name);
+            Assert.Equal(name, meta.ServiceName);
+            Assert.False(string.IsNullOrWhiteSpace(meta.ShortTitle));
+            Assert.False(string.IsNullOrWhiteSpace(meta.WhatItDoes));
+            Assert.False(string.IsNullOrWhiteSpace(meta.WhatItAffects));
+            Assert.False(string.IsNullOrWhiteSpace(meta.IfTurnedOff));
+            Assert.False(string.IsNullOrWhiteSpace(meta.NitrousCoverage));
+        }
+    }
+
+    [Fact]
+    public void Catalog_RecommendedOffPartition_PreservesAiCameraServices()
+    {
+        var aiServices = AcerServiceCatalog.All
+            .Where(m => m.Category == AcerServiceCategory.AiCamera)
+            .ToList();
+        var otherServices = AcerServiceCatalog.All
+            .Where(m => m.Category != AcerServiceCategory.AiCamera)
+            .ToList();
+
+        Assert.Equal(4, aiServices.Count);
+        Assert.All(aiServices, m => Assert.False(m.RecommendedOff));
+        Assert.Equal(17, otherServices.Count);
+        Assert.All(otherServices, m => Assert.True(m.RecommendedOff));
+    }
+
+    [Fact]
+    public void OriginalStartTypePersistence_RecordsAutoAndManual_IgnoresDisabled_AndNeverOverwritesExisting()
+    {
+        string prior = SnapshotOriginalStartTypesSetting();
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            var map = AcerServiceManager.LoadOriginalStartTypes();
+            Assert.Empty(map);
+
+            Assert.True(AcerServiceManager.RecordOriginalStartTypeIfUnset("AASSvc", ServiceStartMode.Automatic, map));
+            Assert.True(AcerServiceManager.RecordOriginalStartTypeIfUnset("AcerEZSvc", ServiceStartMode.Manual, map));
+            Assert.False(AcerServiceManager.RecordOriginalStartTypeIfUnset("ASMSvc", ServiceStartMode.Disabled, map));
+            Assert.False(AcerServiceManager.RecordOriginalStartTypeIfUnset("AcerEZSvc", ServiceStartMode.Automatic, map));
+
+            AcerServiceManager.SaveOriginalStartTypes(map);
+            var reloaded = AcerServiceManager.LoadOriginalStartTypes();
+
+            Assert.Equal(Advapi32.SERVICE_AUTO_START, AcerServiceManager.ResolveRestoreStartType("AASSvc", reloaded));
+            Assert.Equal(Advapi32.SERVICE_DEMAND_START, AcerServiceManager.ResolveRestoreStartType("AcerEZSvc", reloaded));
+            Assert.Equal(Advapi32.SERVICE_AUTO_START, AcerServiceManager.ResolveRestoreStartType("ASMSvc", reloaded));
+        }
+        finally
+        {
+            RestoreOriginalStartTypesSetting(prior);
+        }
+    }
+
+    [Fact]
+    public async Task StopAndDisableRecommendedAsync_DisablesOnlyRecommendedServices_LeavesAiCameraRunning()
+    {
+        string prior = SnapshotOriginalStartTypesSetting();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerEZSvc"] = ("Acer Experience Zone", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+        backend.Services["AcerGAICameraService"] = ("Acer GAI Camera", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            await AcerServiceManager.StopAndDisableRecommendedAsync();
+
+            Assert.Equal(ServiceControllerStatus.Stopped, backend.Services["AASSvc"].Status);
+            Assert.Equal(ServiceStartMode.Disabled, backend.Services["AASSvc"].StartType);
+            Assert.Equal(ServiceControllerStatus.Stopped, backend.Services["AcerEZSvc"].Status);
+            Assert.Equal(ServiceStartMode.Disabled, backend.Services["AcerEZSvc"].StartType);
+
+            // AI Camera remains untouched
+            Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerGAICameraService"].Status);
+            Assert.Equal(ServiceStartMode.Automatic, backend.Services["AcerGAICameraService"].StartType);
+
+            var saved = AcerServiceManager.LoadOriginalStartTypes();
+            Assert.Equal(Advapi32.SERVICE_AUTO_START, saved["AASSvc"]);
+            Assert.Equal(Advapi32.SERVICE_DEMAND_START, saved["AcerEZSvc"]);
+            Assert.False(saved.ContainsKey("AcerGAICameraService"));
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreOriginalStartTypesSetting(prior);
+        }
+    }
+
+    [Fact]
+    public async Task StopAndDisableAll_And_RestoreSingleAndAll_PreserveSavedStartTypes()
+    {
+        string prior = SnapshotOriginalStartTypesSetting();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerEZSvc"] = ("Acer Experience Zone", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+        backend.Services["AcerGAICameraService"] = ("Acer GAI Camera", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            await AcerServiceManager.StopAndDisableAllAsync();
+
+            Assert.All(backend.Services.Values, v =>
+            {
+                Assert.Equal(ServiceControllerStatus.Stopped, v.Status);
+                Assert.Equal(ServiceStartMode.Disabled, v.StartType);
+            });
+
+            // Restore one service and verify its original Manual start type is restored
+            await AcerServiceManager.RestoreAndStartSingleAsync("AcerEZSvc");
+            Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerEZSvc"].Status);
+            Assert.Equal(ServiceStartMode.Manual, backend.Services["AcerEZSvc"].StartType);
+
+            // Restore remaining services and verify Automatic/Manual restoration and cleared saved map
+            await AcerServiceManager.RestoreAndStartAllAsync();
+            Assert.Equal(ServiceControllerStatus.Running, backend.Services["AASSvc"].Status);
+            Assert.Equal(ServiceStartMode.Automatic, backend.Services["AASSvc"].StartType);
+            Assert.Equal(ServiceControllerStatus.Running, backend.Services["AcerGAICameraService"].Status);
+            Assert.Equal(ServiceStartMode.Manual, backend.Services["AcerGAICameraService"].StartType);
+            Assert.Empty(AcerServiceManager.LoadOriginalStartTypes());
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreOriginalStartTypesSetting(prior);
+        }
+    }
+
+    [Fact]
+    public async Task FailedBackendOperations_DoNotMutateSavedStartTypes()
+    {
+        string prior = SnapshotOriginalStartTypesSetting();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Manual);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            // Failed stop must not record original StartType
+            backend.FailStopAndDisable = true;
+            await AcerServiceManager.StopAndDisableSingleAsync("AASSvc");
+            Assert.Empty(AcerServiceManager.LoadOriginalStartTypes());
+
+            // Successful stop records Manual
+            backend.FailStopAndDisable = false;
+            await AcerServiceManager.StopAndDisableSingleAsync("AASSvc");
+            Assert.Equal(Advapi32.SERVICE_DEMAND_START, AcerServiceManager.LoadOriginalStartTypes()["AASSvc"]);
+
+            // Failed restore must keep saved Manual StartType intact
+            backend.FailRestoreAndStart = true;
+            await AcerServiceManager.RestoreAndStartSingleAsync("AASSvc");
+            Assert.Equal(Advapi32.SERVICE_DEMAND_START, AcerServiceManager.LoadOriginalStartTypes()["AASSvc"]);
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreOriginalStartTypesSetting(prior);
+        }
     }
 }

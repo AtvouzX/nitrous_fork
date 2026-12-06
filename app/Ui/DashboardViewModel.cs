@@ -116,6 +116,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         InitializeFansAndProfiles();
         InitializeGpuTuning();
         InitializeServices();
+        InitializeDiagnostics();
 
         _autoApplyGpuClocks = SettingsManager.Get("AutoApplyGpuClocks", 1) == 1;
 

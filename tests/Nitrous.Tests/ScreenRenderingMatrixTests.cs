@@ -297,6 +297,67 @@ public class ScreenRenderingMatrixTests
         });
     }
 
+    [Theory]
+    [InlineData(880, 660, 1.0)]
+    [InlineData(880, 660, 1.5)]
+    public void AcerServicesWindow_RendersChamferedMasterDetail_AcrossSizesAndDpi(double w, double h, double scale)
+    {
+        RunInSta(() =>
+        {
+            using var vm = new DashboardViewModel();
+            vm.ApplyAcerServiceSummary(new Managers.AcerServiceSummary
+            {
+                TotalFound = 2,
+                RunningCount = 1,
+                DisabledCount = 1,
+                RecommendedActionableCount = 1,
+                AllActionableCount = 1,
+                RestorableCount = 1,
+                Services =
+                [
+                    new Managers.AcerServiceInfo
+                    {
+                        ServiceName = "AASSvc",
+                        DisplayName = "Acer Agent Service",
+                        Status = System.ServiceProcess.ServiceControllerStatus.Running,
+                        StartType = System.ServiceProcess.ServiceStartMode.Automatic,
+                        Metadata = Managers.AcerServiceCatalog.GetMetadata("AASSvc"),
+                    },
+                    new Managers.AcerServiceInfo
+                    {
+                        ServiceName = "AcerGAICameraService",
+                        DisplayName = "AcerGAICameraService",
+                        Status = System.ServiceProcess.ServiceControllerStatus.Stopped,
+                        StartType = System.ServiceProcess.ServiceStartMode.Disabled,
+                        Metadata = Managers.AcerServiceCatalog.GetMetadata("AcerGAICameraService"),
+                    },
+                ],
+            });
+
+            var window = new AcerServicesWindow(vm);
+            try
+            {
+                window.Show();
+                window.Width = w;
+                window.Height = h;
+                window.UpdateLayout();
+                window.UpdateChamferGeometry();
+                window.WindowRoot.Measure(new WpfSize(w, h));
+                window.WindowRoot.Arrange(new Rect(0, 0, w, h));
+                window.WindowRoot.UpdateLayout();
+
+                Assert.IsType<PathGeometry>(window.WindowRoot.Clip);
+                var bitmap = RenderVisual(window.WindowRoot, w, h, scale);
+                var stats = AnalyzeWpf(bitmap);
+                Assert.True(stats.OpaqueFraction > 0.85, $"AcerServicesWindow mostly transparent at {w}x{h} @{scale}x: {stats.OpaqueFraction:F2}");
+                Assert.True(stats.DistinctColors > 20, $"AcerServicesWindow near-blank at {w}x{h} @{scale}x: {stats.DistinctColors} colors");
+                Assert.True(stats.CutCornerAlpha < 16, $"Chamfer corner not cut at {w}x{h} @{scale}x: A={stats.CutCornerAlpha}");
+                Assert.True(stats.SharpCornerAlpha > 200, $"Sharp corner not rendered at {w}x{h} @{scale}x: A={stats.SharpCornerAlpha}");
+            }
+            finally { window.Close(); }
+        });
+    }
+
     // --------------------------------------------------------- pixel helpers
 
     private static RenderTargetBitmap RenderVisual(FrameworkElement visual, double w, double h, double scale)

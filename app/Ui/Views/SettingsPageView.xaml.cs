@@ -129,4 +129,12 @@ public partial class SettingsPageView : UserControl
             }
         }
     }
+
+    private void OpenAcerServices_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is NitrousDashboard dash)
+        {
+            dash.OpenAcerServicesManager();
+        }
+    }
 }

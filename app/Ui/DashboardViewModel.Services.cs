@@ -1,22 +1,52 @@
 using System;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Input;
-using Nitrous.Helpers;
 using Nitrous.Managers;
 using Nitrous.Mvvm;
 using Application = System.Windows.Application;
-using Clipboard = System.Windows.Clipboard;
 
 namespace Nitrous.Ui;
 
 public partial class DashboardViewModel
 {
     private bool _isOperatingServices;
+
+    public bool IsOperatingAcerServices
+    {
+        get => _isOperatingServices;
+        private set
+        {
+            if (SetProperty(ref _isOperatingServices, value))
+            {
+                OnPropertyChanged(nameof(CanOperateAcerServices));
+                OnPropertyChanged(nameof(CanStopRecommended));
+                OnPropertyChanged(nameof(CanStopAll));
+                OnPropertyChanged(nameof(CanRestoreAll));
+            }
+        }
+    }
+
+    public bool CanOperateAcerServices => !IsOperatingAcerServices;
+
+    private string _acerServicesBusyText = string.Empty;
+
+    public string AcerServicesBusyText
+    {
+        get => _acerServicesBusyText;
+        private set
+        {
+            if (SetProperty(ref _acerServicesBusyText, value))
+            {
+                OnPropertyChanged(nameof(AcerServicesBusyVisibility));
+            }
+        }
+    }
+
+    public Visibility AcerServicesBusyVisibility =>
+        string.IsNullOrEmpty(AcerServicesBusyText) ? Visibility.Collapsed : Visibility.Visible;
 
     private string _acerServicesStatusText = "Scanning...";
 
@@ -26,22 +56,136 @@ public partial class DashboardViewModel
         set => SetProperty(ref _acerServicesStatusText, value);
     }
 
-    private string _acerServicesActionText = "STOP & DISABLE";
+    private string _acerServicesSummaryLine = "SCANNING ACER SERVICES...";
 
-    public string AcerServicesActionText
+    public string AcerServicesSummaryLine
     {
-        get => _acerServicesActionText;
-        set => SetProperty(ref _acerServicesActionText, value);
+        get => _acerServicesSummaryLine;
+        private set => SetProperty(ref _acerServicesSummaryLine, value);
     }
 
     public ObservableCollection<AcerServiceInfo> AcerServicesList { get; } = new();
 
-    private Visibility _acerServicesListVisibility = Visibility.Collapsed;
+    private AcerServiceInfo? _selectedAcerService;
 
-    public Visibility AcerServicesListVisibility
+    public AcerServiceInfo? SelectedAcerService
     {
-        get => _acerServicesListVisibility;
-        set => SetProperty(ref _acerServicesListVisibility, value);
+        get => _selectedAcerService;
+        set
+        {
+            if (SetProperty(ref _selectedAcerService, value))
+            {
+                OnPropertyChanged(nameof(HasSelectedAcerService));
+            }
+        }
+    }
+
+    public bool HasSelectedAcerService => SelectedAcerService != null;
+
+    private int _acerServicesTotalCount;
+
+    public int AcerServicesTotalCount
+    {
+        get => _acerServicesTotalCount;
+        private set
+        {
+            if (SetProperty(ref _acerServicesTotalCount, value))
+            {
+                OnPropertyChanged(nameof(HasDetectedAcerServices));
+                OnPropertyChanged(nameof(NoAcerServicesVisibility));
+            }
+        }
+    }
+
+    public bool HasDetectedAcerServices => AcerServicesTotalCount > 0;
+
+    public Visibility NoAcerServicesVisibility =>
+        HasDetectedAcerServices ? Visibility.Collapsed : Visibility.Visible;
+
+    private int _acerServicesRunningCount;
+
+    public int AcerServicesRunningCount
+    {
+        get => _acerServicesRunningCount;
+        private set => SetProperty(ref _acerServicesRunningCount, value);
+    }
+
+    private int _acerServicesDisabledCount;
+
+    public int AcerServicesDisabledCount
+    {
+        get => _acerServicesDisabledCount;
+        private set => SetProperty(ref _acerServicesDisabledCount, value);
+    }
+
+    private int _acerServicesRecommendedActionableCount;
+
+    public int AcerServicesRecommendedActionableCount
+    {
+        get => _acerServicesRecommendedActionableCount;
+        private set
+        {
+            if (SetProperty(ref _acerServicesRecommendedActionableCount, value))
+            {
+                OnPropertyChanged(nameof(CanStopRecommended));
+            }
+        }
+    }
+
+    private int _acerServicesAllActionableCount;
+
+    public int AcerServicesAllActionableCount
+    {
+        get => _acerServicesAllActionableCount;
+        private set
+        {
+            if (SetProperty(ref _acerServicesAllActionableCount, value))
+            {
+                OnPropertyChanged(nameof(CanStopAll));
+            }
+        }
+    }
+
+    private int _acerServicesRestorableCount;
+
+    public int AcerServicesRestorableCount
+    {
+        get => _acerServicesRestorableCount;
+        private set
+        {
+            if (SetProperty(ref _acerServicesRestorableCount, value))
+            {
+                OnPropertyChanged(nameof(CanRestoreAll));
+            }
+        }
+    }
+
+    private int _acerServicesAiCameraRunningCount;
+
+    public int AcerServicesAiCameraRunningCount
+    {
+        get => _acerServicesAiCameraRunningCount;
+        private set => SetProperty(ref _acerServicesAiCameraRunningCount, value);
+    }
+
+    public bool CanStopRecommended => !IsOperatingAcerServices && AcerServicesRecommendedActionableCount > 0;
+    public bool CanStopAll => !IsOperatingAcerServices && AcerServicesAllActionableCount > 0;
+    public bool CanRestoreAll => !IsOperatingAcerServices && AcerServicesRestorableCount > 0;
+
+    private bool _isStopAllConfirmVisible;
+
+    public bool IsStopAllConfirmVisible
+    {
+        get => _isStopAllConfirmVisible;
+        set => SetProperty(ref _isStopAllConfirmVisible, value);
+    }
+
+    private string _stopAllConfirmMessage = string.Empty;
+
+    public string StopAllConfirmMessage
+    {
+        get => _stopAllConfirmMessage;
+        private set => SetProperty(ref _stopAllConfirmMessage, value);
     }
 
     private string _batteryHealthText = "EVALUATING...";
@@ -76,271 +220,176 @@ public partial class DashboardViewModel
         set => SetProperty(ref _batteryMwhText, value);
     }
 
-    private string _reportBtnText = "REPORT";
-
-    public string ReportBtnText
-    {
-        get => _reportBtnText;
-        set => SetProperty(ref _reportBtnText, value);
-    }
-
-    private string _copyBtnText = "PROBE & COPY";
-
-    public string CopyBtnText
-    {
-        get => _copyBtnText;
-        set => SetProperty(ref _copyBtnText, value);
-    }
-
-    private bool _isCopyingDiagnostics;
-    private CancellationTokenSource? _reportBtnResetCts;
-    private CancellationTokenSource? _copyBtnResetCts;
-    internal Func<Task<Nitrous.Diagnostics.EcProbeResult?>>? RunEcProbeOverrideForTesting { get; set; }
-    internal Action<string>? ClipboardWriterForTesting { get; set; }
-
-    public ICommand ToggleAcerServicesCommand { get; private set; } = null!;
-    public ICommand KillAcerServiceCommand { get; private set; } = null!;
-    public ICommand OpenLogsFolderCommand { get; private set; } = null!;
-    public ICommand CopyDiagnosticsCommand { get; private set; } = null!;
-    public ICommand ReportIssueCommand { get; private set; } = null!;
+    public ICommand RefreshAcerServicesCommand { get; private set; } = null!;
+    public ICommand ToggleSingleAcerServiceCommand { get; private set; } = null!;
+    public ICommand StopRecommendedAcerServicesCommand { get; private set; } = null!;
+    public ICommand RequestStopAllAcerServicesCommand { get; private set; } = null!;
+    public ICommand ConfirmStopAllAcerServicesCommand { get; private set; } = null!;
+    public ICommand CancelStopAllAcerServicesCommand { get; private set; } = null!;
+    public ICommand RestoreAllAcerServicesCommand { get; private set; } = null!;
 
     private void InitializeServices()
     {
-        ReportIssueCommand = new RelayCommand(_ =>
+        RefreshAcerServicesCommand = new RelayCommand(async _ =>
         {
-            try
-            {
-                string dump = LogManager.ExportSystemDiagnostics();
-                SafeSetClipboardText(dump);
-
-                string repoUrl = "https://github.com/AtvouzX/nitrous_fork/issues/new";
-                string version = $"v{UpdateManager.CurrentVersion}";
-                string model = SystemInfoManager.GetSystemModel();
-
-                string query = $"?template=bug_report.yml" +
-                               $"&version={Uri.EscapeDataString(version)}" +
-                               $"&laptop-model={Uri.EscapeDataString(model)}";
-
-                string issueUrl = $"{repoUrl}{query}";
-
-                Process.Start(new ProcessStartInfo(issueUrl) { UseShellExecute = true });
-                FlashDebugButton(ref _reportBtnResetCts, v => ReportBtnText = v, "OPENED", "REPORT");
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to launch issue report: {ex.Message}", "DashboardVM");
-            }
+            await ExecuteServiceOperationAsync("SCANNING SERVICES...", () => Task.CompletedTask);
         });
 
-        ToggleAcerServicesCommand = new RelayCommand(async _ =>
+        ToggleSingleAcerServiceCommand = new RelayCommand(async param =>
         {
-            if (_isOperatingServices) return;
-            _isOperatingServices = true;
-            try
+            AcerServiceInfo? target = param as AcerServiceInfo;
+            if (target == null && param is string serviceName)
             {
-                var summary = await Task.Run(AcerServiceManager.GetServiceSummary);
-                if (summary.TotalFound == 0)
-                {
-                    AcerServicesActionText = "N/A";
-                    return;
-                }
+                target = AcerServicesList.FirstOrDefault(s =>
+                    string.Equals(s.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
+            }
 
-                AcerServicesActionText = "PLEASE WAIT...";
-                if (summary.RunningCount > 0)
-                {
-                    await AcerServiceManager.StopAndDisableAllAsync();
-                }
-                else
-                {
-                    await AcerServiceManager.RestoreAndStartAllAsync();
-                }
-                await RefreshAcerServicesAsync();
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Toggle Acer services failed: {ex.Message}", "DashboardVM");
-            }
-            finally
-            {
-                _isOperatingServices = false;
-            }
+            if (target == null) return;
+
+            bool shouldStop = target.IsRunning;
+            string busyText = shouldStop
+                ? $"STOPPING {target.ServiceName.ToUpperInvariant()}..."
+                : $"STARTING {target.ServiceName.ToUpperInvariant()}...";
+
+            await ExecuteServiceOperationAsync(busyText, () => shouldStop
+                ? AcerServiceManager.StopAndDisableSingleAsync(target.ServiceName)
+                : AcerServiceManager.RestoreAndStartSingleAsync(target.ServiceName));
         });
 
-        KillAcerServiceCommand = new RelayCommand(async param =>
+        StopRecommendedAcerServicesCommand = new RelayCommand(async _ =>
         {
-            if (_isOperatingServices || param is not string serviceName) return;
-            _isOperatingServices = true;
-            try
-            {
-                await AcerServiceManager.StopAndDisableSingleAsync(serviceName);
-                await RefreshAcerServicesAsync();
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Stop Acer service '{serviceName}' failed: {ex.Message}", "DashboardVM");
-            }
-            finally
-            {
-                _isOperatingServices = false;
-            }
+            await ExecuteServiceOperationAsync(
+                "STOPPING RECOMMENDED SERVICES...",
+                AcerServiceManager.StopAndDisableRecommendedAsync);
         });
 
-        OpenLogsFolderCommand = new RelayCommand(_ =>
+        RequestStopAllAcerServicesCommand = new RelayCommand(_ =>
         {
-            try
-            {
-                string logDir = LogManager.LogsDirectory;
-                if (!Directory.Exists(logDir))
-                {
-                    Directory.CreateDirectory(logDir);
-                }
-                string explorerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                if (!File.Exists(explorerPath))
-                {
-                    explorerPath = Path.Combine(Environment.SystemDirectory, "explorer.exe");
-                }
-                Process.Start(new ProcessStartInfo(explorerPath, logDir) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to open logs folder: {ex.Message}", "DashboardVM");
-            }
+            if (IsOperatingAcerServices || AcerServicesAllActionableCount == 0) return;
+
+            StopAllConfirmMessage = AcerServicesAiCameraRunningCount > 0
+                ? $"Stop & disable all {AcerServicesAllActionableCount} active/enabled Acer services? This includes {AcerServicesAiCameraRunningCount} AI Camera / PurifiedView service(s) (standard webcam UVC still works)."
+                : $"Stop & disable all {AcerServicesAllActionableCount} active/enabled Acer services? You can restore any service later with its saved startup type.";
+
+            IsStopAllConfirmVisible = true;
         });
 
-        CopyDiagnosticsCommand = new RelayCommand(async _ =>
+        ConfirmStopAllAcerServicesCommand = new RelayCommand(async _ =>
         {
-            if (_isCopyingDiagnostics) return;
-            _isCopyingDiagnostics = true;
-            _copyBtnResetCts?.Cancel();
-            _copyBtnResetCts?.Dispose();
-            _copyBtnResetCts = null;
-            CopyBtnText = "PROBING...";
-            try
-            {
-                Nitrous.Diagnostics.EcProbeResult? probeResult = null;
-                try
-                {
-                    if (RunEcProbeOverrideForTesting is not null)
-                        probeResult = await RunEcProbeOverrideForTesting();
-                    else if (!IsTestHost())
-                        probeResult = await Nitrous.Diagnostics.EcProbe.RunAsync();
-                }
-                catch (Exception ex)
-                {
-                    LogManager.Warn($"EC probe failed: {ex.Message}", "DashboardVM");
-                }
+            await ExecuteServiceOperationAsync(
+                "STOPPING ALL ACER SERVICES...",
+                AcerServiceManager.StopAndDisableAllAsync);
+        });
 
-                string dump = LogManager.ExportSystemDiagnostics();
-                if (probeResult is not null && !string.IsNullOrEmpty(probeResult.JsonPath) && File.Exists(probeResult.JsonPath))
-                {
-                    string rawJson = File.ReadAllText(probeResult.JsonPath).TrimEnd();
-                    dump = $"{dump}{Environment.NewLine}<details>{Environment.NewLine}<summary>Raw EC Probe JSON</summary>{Environment.NewLine}{Environment.NewLine}```json{Environment.NewLine}{rawJson}{Environment.NewLine}```{Environment.NewLine}{Environment.NewLine}</details>{Environment.NewLine}";
-                }
+        CancelStopAllAcerServicesCommand = new RelayCommand(_ =>
+        {
+            IsStopAllConfirmVisible = false;
+        });
 
-                if (ClipboardWriterForTesting is not null)
-                    ClipboardWriterForTesting(dump);
-                else
-                    SafeSetClipboardText(dump);
-                FlashDebugButton(ref _copyBtnResetCts, v => CopyBtnText = v, "COPIED", "PROBE & COPY");
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to copy diagnostics: {ex.Message}", "DashboardVM");
-                FlashDebugButton(ref _copyBtnResetCts, v => CopyBtnText = v, "FAILED", "PROBE & COPY");
-            }
-            finally
-            {
-                _isCopyingDiagnostics = false;
-            }
+        RestoreAllAcerServicesCommand = new RelayCommand(async _ =>
+        {
+            await ExecuteServiceOperationAsync(
+                "RESTORING ACER SERVICES...",
+                AcerServiceManager.RestoreAndStartAllAsync);
         });
 
         _ = RefreshBatteryHealthAsync();
-        _ = RefreshAcerServicesAsync();
+        if (!IsTestHost())
+        {
+            _ = RefreshAcerServicesAsync();
+        }
     }
 
-    private void FlashDebugButton(ref CancellationTokenSource? slot, Action<string> setText, string activeText, string defaultText, int delayMs = 2000)
+    private async Task ExecuteServiceOperationAsync(string busyText, Func<Task> operation)
     {
-        slot?.Cancel();
-        slot?.Dispose();
-        var cts = new CancellationTokenSource();
-        slot = cts;
-        setText(activeText);
-        _ = ResetDebugButtonAfterDelayAsync(cts, setText, defaultText, delayMs);
-    }
-
-    private async Task ResetDebugButtonAfterDelayAsync(CancellationTokenSource cts, Action<string> setText, string defaultText, int delayMs)
-    {
+        if (IsOperatingAcerServices) return;
+        IsStopAllConfirmVisible = false;
+        IsOperatingAcerServices = true;
+        AcerServicesBusyText = busyText;
         try
         {
-            await Task.Delay(delayMs, cts.Token);
-            if (!_disposed) setText(defaultText);
+            await operation();
+            await RefreshAcerServicesAsync();
         }
-        catch (OperationCanceledException)
+        catch (Exception ex)
         {
+            LogManager.Warn($"Acer service operation failed ({busyText}): {ex.Message}", "DashboardVM");
+        }
+        finally
+        {
+            IsOperatingAcerServices = false;
+            AcerServicesBusyText = string.Empty;
         }
     }
 
-    private static void SafeSetClipboardText(string text)
-    {
-        for (int i = 0; i < 5; i++)
-        {
-            try
-            {
-                Clipboard.SetText(text);
-                return;
-            }
-            catch (System.Runtime.InteropServices.COMException)
-            {
-                System.Threading.Thread.Sleep(50);
-            }
-            catch
-            {
-                break;
-            }
-        }
-    }
     public async Task RefreshAcerServicesAsync()
     {
-        var summary = await Task.Run(() => AcerServiceManager.GetServiceSummary());
-        _ = Application.Current?.Dispatcher.InvokeAsync(() =>
+        var summary = await Task.Run(AcerServiceManager.GetServiceSummary);
+
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher != null
+            && !dispatcher.HasShutdownStarted
+            && !dispatcher.HasShutdownFinished
+            && dispatcher.Thread.IsAlive)
         {
-            if (summary.TotalFound == 0)
+            if (dispatcher.CheckAccess())
             {
-                AcerServicesStatusText = "No Acer services found.";
-                AcerServicesActionText = "N/A";
-                AcerServicesList.Clear();
-                AcerServicesListVisibility = Visibility.Collapsed;
+                ApplyAcerServiceSummary(summary);
             }
             else
             {
-                if (summary.RunningCount > 0)
-                {
-                    AcerServicesStatusText = $"{summary.RunningCount} OEM services running";
-                    AcerServicesActionText = "STOP & DISABLE";
-                }
-                else
-                {
-                    AcerServicesStatusText = "All Acer services stopped & disabled";
-                    AcerServicesActionText = "RESTORE";
-                }
-
-                var runningServices = summary.Services.Where(s => s.Status == System.ServiceProcess.ServiceControllerStatus.Running || s.Status == System.ServiceProcess.ServiceControllerStatus.StartPending).ToList();
-                if (runningServices.Any())
-                {
-                    AcerServicesList.Clear();
-                    foreach (var s in runningServices)
-                    {
-                        AcerServicesList.Add(s);
-                    }
-                    AcerServicesListVisibility = Visibility.Visible;
-                }
-                else
-                {
-                    AcerServicesList.Clear();
-                    AcerServicesListVisibility = Visibility.Collapsed;
-                }
+                await dispatcher.InvokeAsync(() => ApplyAcerServiceSummary(summary));
             }
-        });
+        }
+        else
+        {
+            ApplyAcerServiceSummary(summary);
+        }
+    }
+
+    internal void ApplyAcerServiceSummary(AcerServiceSummary summary)
+    {
+        if (_disposed) return;
+
+        string? prevSelectedName = SelectedAcerService?.ServiceName;
+
+        AcerServicesTotalCount = summary.TotalFound;
+        AcerServicesRunningCount = summary.RunningCount;
+        AcerServicesDisabledCount = summary.DisabledCount;
+        AcerServicesRecommendedActionableCount = summary.RecommendedActionableCount;
+        AcerServicesAllActionableCount = summary.AllActionableCount;
+        AcerServicesRestorableCount = summary.RestorableCount;
+        AcerServicesAiCameraRunningCount = summary.AiCameraRunningCount;
+
+        if (summary.TotalFound == 0)
+        {
+            AcerServicesStatusText = "No Acer services found";
+            AcerServicesSummaryLine = "NO ACER SERVICES DETECTED";
+            AcerServicesList.Clear();
+            SelectedAcerService = null;
+            return;
+        }
+
+        AcerServicesStatusText = summary.RunningCount > 0
+            ? $"{summary.RunningCount} running · {summary.DisabledCount} disabled"
+            : summary.DisabledCount == summary.TotalFound
+                ? $"All {summary.TotalFound} stopped & disabled"
+                : $"0 running · {summary.DisabledCount} disabled";
+
+        AcerServicesSummaryLine =
+            $"{summary.TotalFound} DETECTED · {summary.RunningCount} RUNNING · {summary.DisabledCount} DISABLED";
+
+        AcerServicesList.Clear();
+        foreach (var s in summary.Services)
+        {
+            AcerServicesList.Add(s);
+        }
+
+        SelectedAcerService = !string.IsNullOrEmpty(prevSelectedName)
+            ? AcerServicesList.FirstOrDefault(s =>
+                string.Equals(s.ServiceName, prevSelectedName, StringComparison.OrdinalIgnoreCase))
+              ?? AcerServicesList.FirstOrDefault()
+            : AcerServicesList.FirstOrDefault();
     }
 
     private async Task RefreshBatteryHealthAsync()

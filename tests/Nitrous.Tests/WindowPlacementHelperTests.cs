@@ -57,4 +57,20 @@ public class WindowPlacementHelperTests
             700, 410, 375, 580, 880, 660, AreaL, AreaT, 1900, AreaB);
         Assert.Equal(1900 - 880, left);
     }
+
+    [Fact]
+    public void FindNearestWorkingAreaIndex_MatchesContainingOrNearestEdge()
+    {
+        var areas = new (double Left, double Top, double Right, double Bottom)[]
+        {
+            (-1920, 0, 0, 1032),
+            (0, 0, 1920, 1032),
+        };
+
+        Assert.Equal(0, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, -500, 400));
+        Assert.Equal(1, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, 500, 400));
+        Assert.Equal(1, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, 2400, 500));
+        Assert.Equal(0, WindowPlacementHelper.FindNearestWorkingAreaIndex(areas, -2400, 500));
+        Assert.Equal(-1, WindowPlacementHelper.FindNearestWorkingAreaIndex(Array.Empty<(double, double, double, double)>(), 0, 0));
+    }
 }

@@ -186,62 +186,33 @@
 							<ColumnDefinition Width="Auto" />
 						</Grid.ColumnDefinitions>
 
-						<StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
-							<ToggleButton x:Name="BtnAcerServicesDetails" HorizontalAlignment="Left"
-							              Background="Transparent" BorderThickness="0" Cursor="Hand">
-								<ToggleButton.Template>
-									<ControlTemplate TargetType="ToggleButton">
-										<Border Background="Transparent">
-											<ContentPresenter />
-										</Border>
-									</ControlTemplate>
-								</ToggleButton.Template>
-								<StackPanel>
-									<TextBlock Text="ACER BACKGROUND SERVICES" Foreground="White"
-									           FontFamily="{StaticResource MonoFontFamily}" FontWeight="Bold" FontSize="11.5" />
-									<TextBlock Text="{Binding AcerServicesStatusText}" Foreground="{StaticResource Steel400Brush}"
-									           FontFamily="{StaticResource MonoFontFamily}" FontSize="10" TextWrapping="Wrap" Margin="0,2,0,0" />
-								</StackPanel>
-							</ToggleButton>
+						<Button x:Name="BtnAcerServicesRow" Grid.Column="0" HorizontalAlignment="Left"
+						        VerticalAlignment="Center" Margin="0,0,12,0"
+						        Background="Transparent" BorderThickness="0" Cursor="Hand"
+						        Click="OpenAcerServices_Click">
+							<Button.Template>
+								<ControlTemplate TargetType="Button">
+									<Border Background="Transparent">
+										<ContentPresenter />
+									</Border>
+								</ControlTemplate>
+							</Button.Template>
+							<StackPanel>
+								<TextBlock Text="ACER BACKGROUND SERVICES" Foreground="White"
+								           FontFamily="{StaticResource MonoFontFamily}" FontWeight="Bold" FontSize="11.5" />
+								<TextBlock Text="{Binding AcerServicesStatusText}" Foreground="{StaticResource Steel400Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}" FontSize="10" TextWrapping="Wrap" Margin="0,2,0,0" />
+							</StackPanel>
+						</Button>
 
-							<Popup IsOpen="{Binding IsChecked, ElementName=BtnAcerServicesDetails, Mode=TwoWay}" StaysOpen="False"
-							       PlacementTarget="{Binding ElementName=BtnAcerServicesDetails}" Placement="Bottom">
-								<Border Background="{StaticResource Steel950Brush}" BorderBrush="{StaticResource BorderCardBrush}"
-								        BorderThickness="1" Padding="10" Margin="0,4,0,0">
-									<ItemsControl ItemsSource="{Binding AcerServicesList}">
-										<ItemsControl.ItemTemplate>
-											<DataTemplate>
-												<Grid Margin="0,2">
-										<Grid.ColumnDefinitions>
-														<ColumnDefinition Width="Auto" />
-														<ColumnDefinition Width="*" />
-													</Grid.ColumnDefinitions>
-													<Button Grid.Column="0" Style="{StaticResource GhostBtn}" Padding="2" Margin="0,0,6,0"
-													        Command="{Binding DataContext.KillAcerServiceCommand, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
-													        CommandParameter="{Binding ServiceName}"
-													        ToolTip="Stop and disable this service.">
-														<Path
-															Data="M19.36,2.72L20.78,4.14L15.06,9.85C16.13,11.39 16.28,13.24 15.38,14.44L9.06,8.12C10.26,7.22 12.11,7.37 13.65,8.44L19.36,2.72M5.93,17.57C3.92,15.56 2.69,13.16 2.35,10.92L7.23,8.83L14.67,16.27L12.58,21.15C10.34,20.81 7.94,19.58 5.93,17.57Z"
-															Fill="#FF4500" Stretch="Uniform" Width="10" Height="10" VerticalAlignment="Center" />
-													</Button>
-													<TextBlock Grid.Column="1" Text="{Binding ServiceName}" Foreground="{StaticResource Steel400Brush}"
-													           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" VerticalAlignment="Center" />
-												</Grid>
-											</DataTemplate>
-										</ItemsControl.ItemTemplate>
-									</ItemsControl>
-								</Border>
-							</Popup>
-						</StackPanel>
-
-						<!-- Primary Action Chamfer Button (Restore / Stop) -->
-						<controls:ChamferButton x:Name="BtnAcerServices" Grid.Column="1"
+						<!-- Primary Action Chamfer Button (Open Docked Manager) -->
+						<controls:ChamferButton x:Name="BtnManageAcerServices" Grid.Column="1"
 						                        Variant="Primary"
-						                        Content="{Binding AcerServicesActionText}"
-						                        Command="{Binding ToggleAcerServicesCommand}"
+						                        Content="MANAGE"
+						                        Click="OpenAcerServices_Click"
 						                        Height="34" MinWidth="110" Padding="14,0"
 						                        HorizontalAlignment="Right" VerticalAlignment="Center"
-									ToolTip="Stop NitroSense and Acer Care Center to free RAM and prevent OEM fan/profile overrides." />
+						                        ToolTip="Open the Acer Background Services inspector to view impact details and stop or restore services." />
 					</Grid>
 				</StackPanel>
 			</controls:ChamferCard>
