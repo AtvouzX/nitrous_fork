@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:Nitrous.Ui.Controls"
+        xmlns:styles="clr-namespace:Nitrous.Ui.Styles"
         Title="Acer Background Services" Height="660" Width="880"
         WindowStyle="None" AllowsTransparency="True" Background="Transparent"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
@@ -10,7 +11,7 @@
 	<Window.Resources>
 		<ResourceDictionary>
 			<ResourceDictionary.MergedDictionaries>
-				<ResourceDictionary Source="pack://application:,,,/Nitrous;component/Ui/Styles/DashboardStyles.xaml" />
+				<styles:SharedResourceDictionary Source="pack://application:,,,/Nitrous;component/Ui/Styles/DashboardStyles.xaml" />
 			</ResourceDictionary.MergedDictionaries>
 
 			<CollectionViewSource x:Key="GroupedAcerServices" Source="{Binding AcerServicesList}">
@@ -53,6 +54,65 @@
 									<Setter TargetName="RowBorder" Property="Background" Value="{StaticResource Steel800Brush}" />
 									<Setter TargetName="RowBorder" Property="BorderBrush" Value="{StaticResource Ember500Brush}" />
 									<Setter TargetName="ActiveBar" Property="Visibility" Value="Visible" />
+								</Trigger>
+							</ControlTemplate.Triggers>
+						</ControlTemplate>
+					</Setter.Value>
+				</Setter>
+			</Style>
+
+			<!-- Neutral Steel per-row toggle button (same 36x20 chamfer geometry as ChamferMiniToggleButtonStyle, no resting Ember fill) -->
+			<Style x:Key="ServiceRowToggleButtonStyle" TargetType="Button">
+				<Setter Property="Cursor" Value="Hand" />
+				<Setter Property="FontFamily" Value="{StaticResource MonoFontFamily}" />
+				<Setter Property="FontSize" Value="8.5" />
+				<Setter Property="FontWeight" Value="Bold" />
+				<Setter Property="FocusVisualStyle" Value="{x:Null}" />
+				<Setter Property="SnapsToDevicePixels" Value="True" />
+				<Setter Property="Template">
+					<Setter.Value>
+						<ControlTemplate TargetType="Button">
+							<Grid Width="36" Height="20" SnapsToDevicePixels="True">
+								<Path x:Name="MiniFrame"
+								      Data="M 0.5,0.5 L 32.5,0.5 35.5,3.5 35.5,19.5 3.5,19.5 0.5,16.5 Z"
+								      Fill="{StaticResource Steel900Brush}"
+								      Stroke="{StaticResource Steel700Brush}"
+								      StrokeThickness="1"
+								      SnapsToDevicePixels="True" />
+								<TextBlock x:Name="MiniText" Text="OFF"
+								           Foreground="{StaticResource Steel500Brush}"
+								           FontFamily="{StaticResource MonoFontFamily}"
+								           FontSize="8.5" FontWeight="Bold"
+								           HorizontalAlignment="Center" VerticalAlignment="Center" />
+							</Grid>
+							<ControlTemplate.Triggers>
+								<DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True">
+									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Steel800Brush}" />
+									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Steel500Brush}" />
+									<Setter TargetName="MiniText" Property="Text" Value="ON" />
+									<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel100Brush}" />
+								</DataTrigger>
+								<MultiDataTrigger>
+									<MultiDataTrigger.Conditions>
+										<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+										<Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="False" />
+									</MultiDataTrigger.Conditions>
+									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Steel800Brush}" />
+									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Steel500Brush}" />
+									<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel200Brush}" />
+								</MultiDataTrigger>
+								<MultiDataTrigger>
+									<MultiDataTrigger.Conditions>
+										<Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+										<Condition Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="True" />
+									</MultiDataTrigger.Conditions>
+									<Setter TargetName="MiniFrame" Property="Fill" Value="{StaticResource Steel700Brush}" />
+									<Setter TargetName="MiniFrame" Property="Stroke" Value="{StaticResource Ember500Brush}" />
+									<Setter TargetName="MiniText" Property="Foreground" Value="{StaticResource Steel100Brush}" />
+								</MultiDataTrigger>
+								<Trigger Property="IsEnabled" Value="False">
+									<Setter Property="Opacity" Value="0.3" />
+									<Setter Property="Cursor" Value="Arrow" />
 								</Trigger>
 							</ControlTemplate.Triggers>
 						</ControlTemplate>
@@ -287,42 +347,20 @@
 												           Foreground="{StaticResource Steel100Brush}"
 												           FontFamily="{StaticResource MonoFontFamily}" FontSize="11" FontWeight="Bold"
 												           TextTrimming="CharacterEllipsis" />
-												<StackPanel Orientation="Horizontal" Margin="0,3,0,0">
-													<TextBlock Text="{Binding ServiceName}"
-													           Foreground="{StaticResource Steel400Brush}"
-													           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" />
-													<TextBlock Text=" · "
-													           Foreground="{StaticResource Steel500Brush}"
-													           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" />
-													<TextBlock Text="{Binding StartTypeLabel}"
-													           Foreground="{StaticResource Steel400Brush}"
-													           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" />
-												</StackPanel>
+												<TextBlock Text="{Binding ServiceName}"
+												           Foreground="{StaticResource Steel400Brush}"
+												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5"
+												           TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
 											</StackPanel>
 
-											<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-												<TextBlock Text="{Binding StatusLabel}"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9" FontWeight="Bold"
-												           VerticalAlignment="Center" Margin="0,0,8,0">
-													<TextBlock.Style>
-														<Style TargetType="TextBlock">
-															<Setter Property="Foreground" Value="{StaticResource Steel400Brush}" />
-															<Style.Triggers>
-																<DataTrigger Binding="{Binding IsRunning}" Value="True">
-																	<Setter Property="Foreground" Value="{StaticResource AlertSuccessBrush}" />
-																</DataTrigger>
-															</Style.Triggers>
-														</Style>
-													</TextBlock.Style>
-												</TextBlock>
-
-												<Button Style="{StaticResource ChamferMiniToggleButtonStyle}"
-												        Tag="{Binding IsRunning}"
-												        Command="{Binding DataContext.ToggleSingleAcerServiceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-												        CommandParameter="{Binding}"
-												        IsEnabled="{Binding DataContext.CanOperateAcerServices, RelativeSource={RelativeSource AncestorType=Window}}"
-												        ToolTip="{Binding SingleActionHint}" />
-											</StackPanel>
+											<Button Grid.Column="1"
+											        Style="{StaticResource ServiceRowToggleButtonStyle}"
+											        Tag="{Binding IsRunning}"
+											        Command="{Binding DataContext.ToggleSingleAcerServiceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+											        CommandParameter="{Binding}"
+											        IsEnabled="{Binding DataContext.CanOperateAcerServices, RelativeSource={RelativeSource AncestorType=Window}}"
+											        VerticalAlignment="Center"
+											        ToolTip="{Binding SingleActionHint}" />
 										</Grid>
 									</DataTemplate>
 								</ListBox.ItemTemplate>
@@ -462,81 +500,6 @@
 										           FontFamily="{StaticResource SansFontFamily}" FontSize="12.5"
 										           LineHeight="19" TextWrapping="Wrap" Margin="0,0,0,14" />
 
-										<Border BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10">
-											<Grid>
-												<Grid.ColumnDefinitions>
-													<ColumnDefinition Width="108" />
-													<ColumnDefinition Width="*" />
-												</Grid.ColumnDefinitions>
-												<TextBlock Grid.Column="0" Text="RECOMMENDATION" Foreground="{StaticResource Steel400Brush}"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold"
-												           Margin="0,2,8,0" />
-												<TextBlock Grid.Column="1" Text="{Binding SelectedAcerService.RecommendationDetailLabel}"
-												           Foreground="{StaticResource Ember400Brush}"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="11" FontWeight="Bold"
-												           TextWrapping="Wrap" />
-											</Grid>
-										</Border>
-
-										<Border BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10">
-											<Grid>
-												<Grid.ColumnDefinitions>
-													<ColumnDefinition Width="108" />
-													<ColumnDefinition Width="*" />
-												</Grid.ColumnDefinitions>
-												<TextBlock Grid.Column="0" Text="AFFECTS" Foreground="{StaticResource Steel400Brush}"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold"
-												           Margin="0,2,8,0" />
-												<TextBlock Grid.Column="1" Text="{Binding SelectedAcerService.Metadata.WhatItAffects}"
-												           Foreground="{StaticResource Steel200Brush}"
-												           FontFamily="{StaticResource SansFontFamily}" FontSize="12"
-												           LineHeight="18" TextWrapping="Wrap" />
-											</Grid>
-										</Border>
-
-										<Border BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10">
-											<Grid>
-												<Grid.ColumnDefinitions>
-													<ColumnDefinition Width="108" />
-													<ColumnDefinition Width="*" />
-												</Grid.ColumnDefinitions>
-												<TextBlock Grid.Column="0" Text="WHEN OFF" Foreground="{StaticResource Ember400Brush}"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold"
-												           Margin="0,2,8,0" />
-												<TextBlock Grid.Column="1" Text="{Binding SelectedAcerService.Metadata.IfTurnedOff}"
-												           Foreground="{StaticResource Steel200Brush}"
-												           FontFamily="{StaticResource SansFontFamily}" FontSize="12"
-												           LineHeight="18" TextWrapping="Wrap" />
-											</Grid>
-										</Border>
-
-										<Border BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10">
-											<Grid>
-												<Grid.ColumnDefinitions>
-													<ColumnDefinition Width="108" />
-													<ColumnDefinition Width="*" />
-												</Grid.ColumnDefinitions>
-												<TextBlock Grid.Column="0" Text="NITROUS"
-												           FontFamily="{StaticResource MonoFontFamily}" FontSize="9.5" FontWeight="Bold"
-												           Margin="0,2,8,0">
-													<TextBlock.Style>
-														<Style TargetType="TextBlock">
-															<Setter Property="Foreground" Value="{StaticResource Steel400Brush}" />
-															<Style.Triggers>
-																<DataTrigger Binding="{Binding SelectedAcerService.Metadata.RecommendedOff}" Value="True">
-																	<Setter Property="Foreground" Value="{StaticResource AlertSuccessBrush}" />
-																</DataTrigger>
-															</Style.Triggers>
-														</Style>
-													</TextBlock.Style>
-												</TextBlock>
-												<TextBlock Grid.Column="1" Text="{Binding SelectedAcerService.Metadata.NitrousCoverage}"
-												           Foreground="{StaticResource Steel200Brush}"
-												           FontFamily="{StaticResource SansFontFamily}" FontSize="12"
-												           LineHeight="18" TextWrapping="Wrap" />
-											</Grid>
-										</Border>
-
 										<Border x:Name="InspectorLockKeyOsdRow"
 										        BorderBrush="{StaticResource Steel800Brush}" BorderThickness="0,1,0,0" Padding="0,10"
 										        Visibility="{Binding IsSelectedServiceQuickAccessOsd, Converter={StaticResource BoolToVis}}">
@@ -608,7 +571,7 @@
 										           FontFamily="{StaticResource SansFontFamily}" FontSize="11"
 										           TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" />
 										<controls:ChamferButton x:Name="BtnToggleSelectedService" Grid.Column="1"
-										                        Variant="Primary" ChamferSize="3" Height="32" Padding="14,0"
+										                        Variant="Secondary" ChamferSize="3" Height="32" Padding="14,0"
 										                        Content="{Binding SelectedAcerService.SingleActionLabel}"
 										                        Command="{Binding ToggleSingleAcerServiceCommand}"
 										                        CommandParameter="{Binding SelectedAcerService}"

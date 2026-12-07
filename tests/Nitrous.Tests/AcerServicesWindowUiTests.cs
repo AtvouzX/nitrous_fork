@@ -375,15 +375,21 @@ public class AcerServicesWindowUiTests
 
     private static T? FindFirstDescendant<T>(DependencyObject root) where T : DependencyObject
     {
+        return FindVisualDescendants<T>(root).FirstOrDefault();
+    }
+
+    private static IEnumerable<T> FindVisualDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
         int count = VisualTreeHelper.GetChildrenCount(root);
         for (int i = 0; i < count; i++)
         {
             var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match) return match;
-            var nested = FindFirstDescendant<T>(child);
-            if (nested != null) return nested;
+            if (child is T match) yield return match;
+            foreach (var nested in FindVisualDescendants<T>(child))
+            {
+                yield return nested;
+            }
         }
-        return null;
     }
 
     private static (int LockKeyOsd, string StartTypes) SnapshotLockKeyAndServiceSettings()
@@ -420,14 +426,22 @@ public class AcerServicesWindowUiTests
         var deadline = Environment.TickCount64 + 3000;
         while (vm.IsOperatingAcerServices && Environment.TickCount64 < deadline)
         {
-            var frame = new System.Windows.Threading.DispatcherFrame();
-            System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
-                System.Windows.Threading.DispatcherPriority.Background,
-                new Action(() => frame.Continue = false));
-            System.Windows.Threading.Dispatcher.PushFrame(frame);
+            PumpBackground();
             Thread.Sleep(5);
         }
         Assert.False(vm.IsOperatingAcerServices, "Timed out waiting for Acer service operation.");
+
+        // Flush any DispatcherPriority.Normal callbacks queued right before IsOperatingAcerServices became false.
+        PumpBackground();
+    }
+
+    private static void PumpBackground()
+    {
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(
+            System.Windows.Threading.DispatcherPriority.Background,
+            new Action(() => frame.Continue = false));
+        System.Windows.Threading.Dispatcher.PushFrame(frame);
     }
 
     [Fact]
@@ -817,6 +831,98 @@ public class AcerServicesWindowUiTests
                 vm.SetStartupTaskStateForTesting(true);
                 vm.ToggleLockKeyOsdCommand.Execute("Settings");
                 Assert.DoesNotContain("Startup", vm.LockKeyOsdConfirmMessage);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
+
+    [Fact]
+    public void AcerServicesWindow_ButtonColors_SimplifiedListAndInspector_MatchSpec()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+        backend.Services["AcerQAAgentSvis"] = ("Acer Quick Access", ServiceControllerStatus.Stopped, ServiceStartMode.Disabled);
+
+        try
+        {
+            SettingsManager.Save(DashboardViewModel.LockKeyOsdSettingKey, 0);
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.ApplyAcerServiceSummary(AcerServiceManager.GetServiceSummary());
+
+                var window = new AcerServicesWindow(vm);
+                try
+                {
+                    window.Show();
+                    PumpDispatcher();
+                    window.WindowRoot.Measure(new System.Windows.Size(880, 660));
+                    window.WindowRoot.Arrange(new Rect(0, 0, 880, 660));
+                    window.WindowRoot.UpdateLayout();
+                    PumpDispatcher();
+
+                    Assert.Equal(Nitrous.Ui.Controls.ChamferButtonVariant.Primary, window.BtnStopRecommended.Variant);
+                    Assert.Equal(Nitrous.Ui.Controls.ChamferButtonVariant.Secondary, window.BtnStopAll.Variant);
+                    Assert.Equal(Nitrous.Ui.Controls.ChamferButtonVariant.Secondary, window.BtnRestoreAll.Variant);
+                    Assert.Equal(Nitrous.Ui.Controls.ChamferButtonVariant.Secondary, window.BtnToggleSelectedService.Variant);
+
+                    var rowToggleStyle = Assert.IsType<Style>(window.TryFindResource("ServiceRowToggleButtonStyle"));
+                    var miniToggleStyle = Assert.IsType<Style>(window.TryFindResource("ChamferMiniToggleButtonStyle"));
+                    Assert.NotSame(miniToggleStyle, rowToggleStyle);
+
+                    var steel800 = Assert.IsType<SolidColorBrush>(window.TryFindResource("Steel800Brush"));
+                    var steel900 = Assert.IsType<SolidColorBrush>(window.TryFindResource("Steel900Brush"));
+                    var ember500 = Assert.IsType<SolidColorBrush>(window.TryFindResource("Ember500Brush"));
+
+                    var rowButtons = FindVisualDescendants<System.Windows.Controls.Button>(window.ServicesListBox).ToList();
+                    Assert.Equal(2, rowButtons.Count);
+                    Assert.All(rowButtons, btn => Assert.Same(rowToggleStyle, btn.Style));
+
+                    var runningBtn = Assert.Single(rowButtons, btn => btn.Tag is true);
+                    var runningFrame = Assert.IsType<System.Windows.Shapes.Path>(runningBtn.Template.FindName("MiniFrame", runningBtn));
+                    var runningText = Assert.IsType<System.Windows.Controls.TextBlock>(runningBtn.Template.FindName("MiniText", runningBtn));
+                    Assert.Equal(steel800.Color, Assert.IsType<SolidColorBrush>(runningFrame.Fill).Color);
+                    Assert.NotEqual(ember500.Color, Assert.IsType<SolidColorBrush>(runningFrame.Fill).Color);
+                    Assert.Equal("ON", runningText.Text);
+
+                    var stoppedBtn = Assert.Single(rowButtons, btn => btn.Tag is false);
+                    var stoppedFrame = Assert.IsType<System.Windows.Shapes.Path>(stoppedBtn.Template.FindName("MiniFrame", stoppedBtn));
+                    var stoppedText = Assert.IsType<System.Windows.Controls.TextBlock>(stoppedBtn.Template.FindName("MiniText", stoppedBtn));
+                    Assert.Equal(steel900.Color, Assert.IsType<SolidColorBrush>(stoppedFrame.Fill).Color);
+                    Assert.Equal("OFF", stoppedText.Text);
+
+                    var listTexts = FindVisualDescendants<System.Windows.Controls.TextBlock>(window.ServicesListBox)
+                        .Select(tb => tb.Text)
+                        .ToList();
+                    Assert.Contains("Acer Agent Service", listTexts);
+                    Assert.Contains("AASSvc", listTexts);
+                    Assert.DoesNotContain("RUNNING", listTexts);
+                    Assert.DoesNotContain("STOPPED", listTexts);
+                    Assert.DoesNotContain("AUTOMATIC", listTexts);
+                    Assert.DoesNotContain("MANUAL", listTexts);
+                    Assert.DoesNotContain("DISABLED", listTexts);
+
+                    var inspectorTexts = FindVisualDescendants<System.Windows.Controls.TextBlock>(window.InspectorScrollViewer)
+                        .Select(tb => tb.Text)
+                        .ToList();
+                    Assert.Contains(vm.SelectedAcerService!.Metadata.WhatItDoes, inspectorTexts);
+                    Assert.DoesNotContain("RECOMMENDATION", inspectorTexts);
+                    Assert.DoesNotContain("AFFECTS", inspectorTexts);
+                    Assert.DoesNotContain("WHEN OFF", inspectorTexts);
+                    Assert.DoesNotContain("NITROUS", inspectorTexts);
+                }
+                finally
+                {
+                    window.Close();
+                }
             });
         }
         finally
