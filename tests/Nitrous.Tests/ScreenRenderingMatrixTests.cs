@@ -55,7 +55,7 @@ public class ScreenRenderingMatrixTests
         {
             try
             {
-                if (Application.Current == null) new Application();
+                if (Application.Current == null) new Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 action();
             }
             catch (Exception e) { ex = e; }

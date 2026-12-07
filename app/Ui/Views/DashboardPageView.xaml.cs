@@ -18,15 +18,38 @@ public partial class DashboardPageView : UserControl
     public DashboardPageView()
     {
         InitializeComponent();
-        InitializeLcdOverdrive();
+        if (NvidiaGpuManager.IsTestHost())
+        {
+            InitializeLcdOverdrive();
+        }
+        else
+        {
+            SetLcdOverdriveVisible(false);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var state = AcerWmiManager.GetLcdOverdrive();
+                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        Dispatcher.InvokeAsync(() => ApplyLcdOverdriveState(state));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug($"Async LCD Overdrive probe failed: {ex.Message}", "DashboardView");
+                }
+            });
+        }
     }
 
-    public void InitializeLcdOverdrive()
+    public void InitializeLcdOverdrive() => ApplyLcdOverdriveState(AcerWmiManager.GetLcdOverdrive());
+
+    private void ApplyLcdOverdriveState((bool Supported, bool On)? state)
     {
         _lcdOverdriveLoading = true;
         try
         {
-            var state = AcerWmiManager.GetLcdOverdrive();
             if (state is { Supported: true })
                 SettingsManager.Save("LcdOverdriveRefused", 0);
 

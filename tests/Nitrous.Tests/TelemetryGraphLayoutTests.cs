@@ -20,7 +20,7 @@ public class TelemetryGraphLayoutTests
             {
                 if (Application.Current == null)
                 {
-                    new Application();
+                    new Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 }
                 action();
             }

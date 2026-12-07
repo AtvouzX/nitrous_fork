@@ -1,11 +1,12 @@
 <UserControl x:Class="Nitrous.Ui.Views.DashboardPageView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:Nitrous.Ui.Controls">
+             xmlns:controls="clr-namespace:Nitrous.Ui.Controls"
+             xmlns:styles="clr-namespace:Nitrous.Ui.Styles">
 	<UserControl.Resources>
 		<ResourceDictionary>
 			<ResourceDictionary.MergedDictionaries>
-				<ResourceDictionary Source="../Styles/DashboardStyles.xaml" />
+				<styles:SharedResourceDictionary Source="pack://application:,,,/Nitrous;component/Ui/Styles/DashboardStyles.xaml" />
 			</ResourceDictionary.MergedDictionaries>
 		</ResourceDictionary>
 	</UserControl.Resources>

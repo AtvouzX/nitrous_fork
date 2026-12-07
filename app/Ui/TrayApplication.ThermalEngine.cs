@@ -164,7 +164,18 @@ public partial class TrayApplication : ApplicationContext
                             // 3. Load curves from cache or Registry if profile changed or curve updated
                             var activeMode = (PowerProfile)SettingsManager.GetInt("LastPowerMode", (int)PowerProfile.Performance);
                             string pName = SettingsManager.GetString("ActiveFanCurvePreset", "Auto");
-                            if (pName == "Auto") pName = activeMode.ToString();
+                            if (pName == "Auto")
+                            {
+                                pName = activeMode switch
+                                {
+                                    PowerProfile.Eco => "Eco",
+                                    PowerProfile.Quiet => "Quiet",
+                                    PowerProfile.Balanced => "Balanced",
+                                    PowerProfile.Performance => "Performance",
+                                    PowerProfile.Turbo => "Turbo",
+                                    _ => activeMode.ToString()
+                                };
+                            }
 
                             if (_cachedCpuCurve == null || _cachedGpuCurve == null || _cachedProfile != activeMode || _lastObservedFanPreset != pName || _cachedCurveVersion != currentCurveVersion)
                             {
@@ -252,10 +263,16 @@ public partial class TrayApplication : ApplicationContext
                         GC.Collect(1, GCCollectionMode.Default, false);
                         MemoryHelper.TrimWorkingSet();
                     }
+                    await timer.WaitForNextTickAsync(_engineCts.Token);
                 }
-                catch { /* Absorb exceptions to keep background engine alive */ }
-
-                await timer.WaitForNextTickAsync(_engineCts.Token);
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Warn($"Thermal engine tick error: {ex.Message}", "ThermalEngine");
+                }
             }
         });
     }

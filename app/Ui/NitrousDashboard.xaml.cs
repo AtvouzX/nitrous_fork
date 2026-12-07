@@ -14,6 +14,17 @@ public partial class NitrousDashboard : Window
 {
     private readonly System.Threading.CancellationTokenSource _windowCts = new();
     private long _lastActivationTick = Environment.TickCount64;
+    private Views.GpuTuningPageView? _gpuPage;
+    private Views.KeyboardPageView? _keyboardPage;
+    private Views.SettingsPageView? _settingsPage;
+
+    internal bool IsGpuPageCreated => _gpuPage != null;
+    internal bool IsKeyboardPageCreated => _keyboardPage != null;
+    internal bool IsSettingsPageCreated => _settingsPage != null;
+
+    public Views.GpuTuningPageView GpuPage => EnsureGpuPage();
+    public Views.KeyboardPageView KeyboardPage => EnsureKeyboardPage();
+    public Views.SettingsPageView SettingsPage => EnsureSettingsPage();
 
     public System.Windows.Controls.RadioButton BtnPowerEco => DashPage.BtnPowerEco;
     public System.Windows.Controls.RadioButton BtnPowerQuiet => DashPage.BtnPowerQuiet;
@@ -46,6 +57,20 @@ public partial class NitrousDashboard : Window
         NavDashBtn.Background = NavActiveBgBrush;
 
         LogManager.Info("NitrousDashboard initialized.", "UI");
+        if (LogManager.IsDebugEnabled)
+        {
+            LogManager.Debug(
+                $"Dashboard constructed in {System.Diagnostics.Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
+                "Startup");
+            void OnFirstContentRendered(object? s, EventArgs e)
+            {
+                ContentRendered -= OnFirstContentRendered;
+                LogManager.Debug(
+                    $"Dashboard first frame rendered in {System.Diagnostics.Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
+                    "Startup");
+            }
+            ContentRendered += OnFirstContentRendered;
+        }
 
         if (IsTestHost())
         {
@@ -148,105 +173,100 @@ public partial class NitrousDashboard : Window
 
     private void CloseBtn_Click(object sender, RoutedEventArgs e) => this.Close();
 
-    private void NavDashBtn_Click(object sender, RoutedEventArgs e)
+    private Views.GpuTuningPageView EnsureGpuPage()
     {
-        DashPage.Visibility = Visibility.Visible;
-        GpuPage.Visibility = Visibility.Collapsed;
-        SettingsPage.Visibility = Visibility.Collapsed;
-        KeyboardPage.Visibility = Visibility.Collapsed;
-
-        NavDashIcon.Fill = ActiveBrush;
-        NavDashText.Foreground = ActiveBrush;
-        NavDashBtn.Background = NavActiveBgBrush;
-
-        NavGpuIcon.Fill = InactiveBrush;
-        NavGpuText.Foreground = InactiveBrush;
-        NavGpuBtn.Background = NavInactiveBgBrush;
-
-        NavKeyboardIcon.Fill = InactiveBrush;
-        NavKeyboardText.Foreground = InactiveBrush;
-        NavKeyboardBtn.Background = NavInactiveBgBrush;
-
-        NavSetIcon.Fill = InactiveBrush;
-        NavSetText.Foreground = InactiveBrush;
-        NavSetBtn.Background = NavInactiveBgBrush;
-
+        if (_gpuPage == null)
+        {
+            _gpuPage = new Views.GpuTuningPageView { Visibility = GpuPageHost.Visibility };
+            GpuPageHost.Content = _gpuPage;
+        }
+        return _gpuPage;
     }
 
-    private void NavGpuBtn_Click(object sender, RoutedEventArgs e)
+    private Views.KeyboardPageView EnsureKeyboardPage()
     {
-        DashPage.Visibility = Visibility.Collapsed;
-        GpuPage.Visibility = Visibility.Visible;
-        SettingsPage.Visibility = Visibility.Collapsed;
-        KeyboardPage.Visibility = Visibility.Collapsed;
-
-        NavDashIcon.Fill = InactiveBrush;
-        NavDashText.Foreground = InactiveBrush;
-        NavDashBtn.Background = NavInactiveBgBrush;
-
-        NavGpuIcon.Fill = ActiveBrush;
-        NavGpuText.Foreground = ActiveBrush;
-        NavGpuBtn.Background = NavActiveBgBrush;
-
-        NavKeyboardIcon.Fill = InactiveBrush;
-        NavKeyboardText.Foreground = InactiveBrush;
-        NavKeyboardBtn.Background = NavInactiveBgBrush;
-
-        NavSetIcon.Fill = InactiveBrush;
-        NavSetText.Foreground = InactiveBrush;
-        NavSetBtn.Background = NavInactiveBgBrush;
-
+        if (_keyboardPage == null)
+        {
+            _keyboardPage = new Views.KeyboardPageView { Visibility = KeyboardPageHost.Visibility };
+            KeyboardPageHost.Content = _keyboardPage;
+        }
+        return _keyboardPage;
     }
 
-    private void NavKeyboardBtn_Click(object sender, RoutedEventArgs e)
+    private Views.SettingsPageView EnsureSettingsPage()
     {
-        DashPage.Visibility = Visibility.Collapsed;
-        GpuPage.Visibility = Visibility.Collapsed;
-        KeyboardPage.Visibility = Visibility.Visible;
-        SettingsPage.Visibility = Visibility.Collapsed;
-
-        NavDashIcon.Fill = InactiveBrush;
-        NavDashText.Foreground = InactiveBrush;
-        NavDashBtn.Background = NavInactiveBgBrush;
-
-        NavGpuIcon.Fill = InactiveBrush;
-        NavGpuText.Foreground = InactiveBrush;
-        NavGpuBtn.Background = NavInactiveBgBrush;
-
-        NavKeyboardIcon.Fill = ActiveBrush;
-        NavKeyboardText.Foreground = ActiveBrush;
-        NavKeyboardBtn.Background = NavActiveBgBrush;
-
-        NavSetIcon.Fill = InactiveBrush;
-        NavSetText.Foreground = InactiveBrush;
-        NavSetBtn.Background = NavInactiveBgBrush;
-
+        if (_settingsPage == null)
+        {
+            _settingsPage = new Views.SettingsPageView { Visibility = SettingsPageHost.Visibility };
+            SettingsPageHost.Content = _settingsPage;
+        }
+        return _settingsPage;
     }
 
-    private void NavSetBtn_Click(object sender, RoutedEventArgs e)
+    private enum DashboardTab
     {
-        DashPage.Visibility = Visibility.Collapsed;
-        GpuPage.Visibility = Visibility.Collapsed;
-        KeyboardPage.Visibility = Visibility.Collapsed;
-        SettingsPage.Visibility = Visibility.Visible;
-
-        NavDashIcon.Fill = InactiveBrush;
-        NavDashText.Foreground = InactiveBrush;
-        NavDashBtn.Background = NavInactiveBgBrush;
-
-        NavGpuIcon.Fill = InactiveBrush;
-        NavGpuText.Foreground = InactiveBrush;
-        NavGpuBtn.Background = NavInactiveBgBrush;
-
-        NavKeyboardIcon.Fill = InactiveBrush;
-        NavKeyboardText.Foreground = InactiveBrush;
-        NavKeyboardBtn.Background = NavInactiveBgBrush;
-
-
-        NavSetIcon.Fill = ActiveBrush;
-        NavSetText.Foreground = ActiveBrush;
-        NavSetBtn.Background = NavActiveBgBrush;
+        Dashboard,
+        Gpu,
+        Keyboard,
+        Settings
     }
+
+    private void SelectTab(DashboardTab tab)
+    {
+        DashPage.Visibility = tab == DashboardTab.Dashboard ? Visibility.Visible : Visibility.Collapsed;
+        GpuPageHost.Visibility = tab == DashboardTab.Gpu ? Visibility.Visible : Visibility.Collapsed;
+        KeyboardPageHost.Visibility = tab == DashboardTab.Keyboard ? Visibility.Visible : Visibility.Collapsed;
+        SettingsPageHost.Visibility = tab == DashboardTab.Settings ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tab == DashboardTab.Gpu)
+        {
+            EnsureGpuPage().Visibility = Visibility.Visible;
+        }
+        else if (_gpuPage != null)
+        {
+            _gpuPage.Visibility = Visibility.Collapsed;
+        }
+
+        if (tab == DashboardTab.Keyboard)
+        {
+            EnsureKeyboardPage().Visibility = Visibility.Visible;
+        }
+        else if (_keyboardPage != null)
+        {
+            _keyboardPage.Visibility = Visibility.Collapsed;
+        }
+
+        if (tab == DashboardTab.Settings)
+        {
+            EnsureSettingsPage().Visibility = Visibility.Visible;
+            (DataContext as DashboardViewModel)?.EnsureStartupTaskCheckedAsync();
+        }
+        else if (_settingsPage != null)
+        {
+            _settingsPage.Visibility = Visibility.Collapsed;
+        }
+
+        NavDashIcon.Fill = tab == DashboardTab.Dashboard ? ActiveBrush : InactiveBrush;
+        NavDashText.Foreground = tab == DashboardTab.Dashboard ? ActiveBrush : InactiveBrush;
+        NavDashBtn.Background = tab == DashboardTab.Dashboard ? NavActiveBgBrush : NavInactiveBgBrush;
+
+        NavGpuIcon.Fill = tab == DashboardTab.Gpu ? ActiveBrush : InactiveBrush;
+        NavGpuText.Foreground = tab == DashboardTab.Gpu ? ActiveBrush : InactiveBrush;
+        NavGpuBtn.Background = tab == DashboardTab.Gpu ? NavActiveBgBrush : NavInactiveBgBrush;
+
+        NavKeyboardIcon.Fill = tab == DashboardTab.Keyboard ? ActiveBrush : InactiveBrush;
+        NavKeyboardText.Foreground = tab == DashboardTab.Keyboard ? ActiveBrush : InactiveBrush;
+        NavKeyboardBtn.Background = tab == DashboardTab.Keyboard ? NavActiveBgBrush : NavInactiveBgBrush;
+
+        NavSetIcon.Fill = tab == DashboardTab.Settings ? ActiveBrush : InactiveBrush;
+        NavSetText.Foreground = tab == DashboardTab.Settings ? ActiveBrush : InactiveBrush;
+        NavSetBtn.Background = tab == DashboardTab.Settings ? NavActiveBgBrush : NavInactiveBgBrush;
+    }
+
+    private void NavDashBtn_Click(object sender, RoutedEventArgs e) => SelectTab(DashboardTab.Dashboard);
+    private void NavGpuBtn_Click(object sender, RoutedEventArgs e) => SelectTab(DashboardTab.Gpu);
+    private void NavKeyboardBtn_Click(object sender, RoutedEventArgs e) => SelectTab(DashboardTab.Keyboard);
+    private void NavSetBtn_Click(object sender, RoutedEventArgs e) => SelectTab(DashboardTab.Settings);
 
 
     internal void NavigateToDashboard() => NavDashBtn_Click(this, new RoutedEventArgs());
@@ -265,12 +285,23 @@ public partial class NitrousDashboard : Window
     {
         if (this.Visibility == Visibility.Visible)
         {
-            CheckForPowerModeDrift();
+            if (IsTestHost())
+            {
+                CheckForPowerModeDrift();
+            }
+            else
+            {
+                var token = _windowCts.Token;
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (!token.IsCancellationRequested) CheckForPowerModeDrift(marshalToUi: true, token);
+                }, token);
+            }
             RefreshDashboardState();
         }
     }
 
-    private void CheckForPowerModeDrift()
+    private void CheckForPowerModeDrift(bool marshalToUi = false, System.Threading.CancellationToken token = default)
     {
         try
         {
@@ -285,9 +316,21 @@ public partial class NitrousDashboard : Window
                 SettingsManager.Save("LastPowerMode", (int)resolved);
                 SettingsManager.Save(isOnline ? "LastAcPowerMode" : "LastDcPowerMode", (int)resolved);
 
-                if (DataContext is DashboardViewModel vm)
+                void ApplyToVm()
                 {
-                    vm.ActivePowerProfile = resolved;
+                    if (!token.IsCancellationRequested && DataContext is DashboardViewModel vm)
+                    {
+                        vm.ActivePowerProfile = resolved;
+                    }
+                }
+
+                if (marshalToUi)
+                {
+                    Dispatcher.InvokeAsync(ApplyToVm);
+                }
+                else
+                {
+                    ApplyToVm();
                 }
             }
         }
@@ -337,10 +380,10 @@ public partial class NitrousDashboard : Window
             BtnPowerQuiet.IsChecked = activeMode == PowerProfile.Quiet;
         }
 
-        // Refresh Hotkey labels in keyboard view
-        KeyboardPage?.RefreshHotkeys();
-        KeyboardPage?.InitializeKeyboardLighting();
-        KeyboardPage?.RefreshBacklightUi();
+        // Refresh Hotkey labels in keyboard view only if already created
+        _keyboardPage?.RefreshHotkeys();
+        _keyboardPage?.InitializeKeyboardLighting();
+        _keyboardPage?.RefreshBacklightUi();
     }
 
     protected override void OnSourceInitialized(EventArgs e)

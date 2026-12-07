@@ -30,7 +30,7 @@ public class UsbChargingAndOverdriveTests : IDisposable
             try
             {
                 if (Application.Current == null)
-                    new Application();
+                    new Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 action();
             }
             catch (Exception e) { ex = e; }

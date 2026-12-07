@@ -124,7 +124,7 @@ public class ScenarioDashboardTests : IDisposable
         {
             try
             {
-                if (System.Windows.Application.Current == null) _ = new System.Windows.Application();
+                if (System.Windows.Application.Current == null) _ = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 var window = new NitrousDashboard();
                 Assert.Null(window.FindName("NavScenarioBtn"));
                 Assert.Null(window.FindName("ScenariosPage"));
@@ -149,7 +149,7 @@ public class ScenarioDashboardTests : IDisposable
         {
             try
             {
-                if (System.Windows.Application.Current == null) _ = new System.Windows.Application();
+                if (System.Windows.Application.Current == null) _ = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 var dashboard = new NitrousDashboard();
                 dashboard.Left = 1200;
                 dashboard.Top = 200;
@@ -182,7 +182,7 @@ public class ScenarioDashboardTests : IDisposable
         {
             try
             {
-                if (System.Windows.Application.Current == null) _ = new System.Windows.Application();
+                if (System.Windows.Application.Current == null) _ = new System.Windows.Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 using var vm = new DashboardViewModel();
                 var window = new Nitrous.Ui.ScenariosWindow(vm);
                 Assert.NotNull(window.FindName("ScenarioList"));

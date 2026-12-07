@@ -18,8 +18,31 @@ public partial class SettingsPageView : UserControl
     {
         InitializeComponent();
         SettingsVersionText.Text = $"Nitrous {UpdateManager.CurrentVersion}";
-        InitializeUsbCharging();
         InitializeExpertMode();
+        PopulateUsbChargingFloorOptions();
+
+        if (NvidiaGpuManager.IsTestHost())
+        {
+            ApplyUsbChargingState(AcerWmiManager.GetUsbCharging());
+        }
+        else
+        {
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    var state = AcerWmiManager.GetUsbCharging();
+                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        Dispatcher.InvokeAsync(() => ApplyUsbChargingState(state));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug($"Async USB charging probe failed: {ex.Message}", "SettingsView");
+                }
+            });
+        }
     }
 
     public TextBlock VersionTextElement => SettingsVersionText;
@@ -49,18 +72,26 @@ public partial class SettingsPageView : UserControl
         LogManager.Info($"Expert mode {(on ? "enabled" : "disabled")}", "SettingsPage");
     }
 
+    private void PopulateUsbChargingFloorOptions()
+    {
+        UsbChargingFloorBox.Items.Clear();
+        foreach (var floor in AcerWmiProtocol.UsbChargingFloors)
+        {
+            UsbChargingFloorBox.Items.Add($"{floor}%");
+        }
+    }
+
     private void InitializeUsbCharging()
+    {
+        PopulateUsbChargingFloorOptions();
+        ApplyUsbChargingState(AcerWmiManager.GetUsbCharging());
+    }
+
+    private void ApplyUsbChargingState(AcerWmiManager.UsbChargingState? state)
     {
         _usbChargingLoading = true;
         try
         {
-            UsbChargingFloorBox.Items.Clear();
-            foreach (var floor in AcerWmiProtocol.UsbChargingFloors)
-            {
-                UsbChargingFloorBox.Items.Add($"{floor}%");
-            }
-
-            var state = AcerWmiManager.GetUsbCharging();
             _usbChargingAvailable = state != null;
 
             TogUsbCharging.IsEnabled = _usbChargingAvailable;

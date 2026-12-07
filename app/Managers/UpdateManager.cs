@@ -10,6 +10,27 @@ public static class UpdateManager
     public const string CurrentVersion = "1.2.26";
     private const string GithubRepo = "AtvouzX/nitrous_fork";
     public static readonly string CachedCmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+    internal const string LastUpdateCheckUtcKey = "LastUpdateCheckUtc";
+    internal static readonly TimeSpan SilentCheckMinInterval = TimeSpan.FromHours(24);
+
+    public static bool ShouldRunSilentUpdateCheck(DateTime utcNow, long lastCheckTicks)
+    {
+        if (lastCheckTicks <= 0) return true;
+        var lastCheck = new DateTime(lastCheckTicks, DateTimeKind.Utc);
+        if (lastCheck > utcNow) return true; // Clock rolled back
+        return utcNow - lastCheck >= SilentCheckMinInterval;
+    }
+
+    internal static bool ShouldRunSilentUpdateCheckNow(DateTime? utcNowOverride = null)
+    {
+        long lastTicks = SettingsManager.GetLong(LastUpdateCheckUtcKey, 0L);
+        return ShouldRunSilentUpdateCheck(utcNowOverride ?? DateTime.UtcNow, lastTicks);
+    }
+
+    internal static void RecordSilentUpdateCheck(DateTime? utcNowOverride = null)
+    {
+        SettingsManager.Save(LastUpdateCheckUtcKey, (utcNowOverride ?? DateTime.UtcNow).Ticks);
+    }
 
     private static HttpClient CreateHttpClient()
     {
@@ -27,6 +48,10 @@ public static class UpdateManager
             string res = await client.GetStringAsync($"https://api.github.com/repos/{GithubRepo}/releases/latest");
             using var doc = JsonDocument.Parse(res);
             string latestTag = doc.RootElement.GetProperty("tag_name").GetString() ?? "";
+            if (silent)
+            {
+                RecordSilentUpdateCheck();
+            }
 
             string cleanLatest = latestTag.Trim().TrimStart('v', 'V');
             string cleanCurrent = CurrentVersion.Trim().TrimStart('v', 'V');

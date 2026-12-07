@@ -24,7 +24,7 @@ public partial class TrayApplication : ApplicationContext
         // Power Profiles Submenu
         var powerMenu = new ToolStripMenuItem("Power Profile");
 
-        void AddPowerItem(string name, PowerProfile profile)
+        ToolStripMenuItem CreatePowerItem(string name, PowerProfile profile)
         {
             var item = new ToolStripMenuItem(name, null, async (s, e) =>
             {
@@ -71,13 +71,41 @@ public partial class TrayApplication : ApplicationContext
             {
                 Tag = profile
             };
-            powerMenu.DropDownItems.Add(item);
+            return item;
+        }
+
+        void SyncPowerMenuCapabilities(bool eco, bool turbo)
+        {
+            var ecoItem = powerMenu.DropDownItems.OfType<ToolStripMenuItem>()
+                .FirstOrDefault(mi => mi.Tag is PowerProfile p && p == PowerProfile.Eco);
+            if (eco && ecoItem == null)
+            {
+                powerMenu.DropDownItems.Insert(0, CreatePowerItem("Eco", PowerProfile.Eco));
+            }
+            else if (!eco && ecoItem != null)
+            {
+                powerMenu.DropDownItems.Remove(ecoItem);
+                ecoItem.Dispose();
+            }
+
+            var turboItem = powerMenu.DropDownItems.OfType<ToolStripMenuItem>()
+                .FirstOrDefault(mi => mi.Tag is PowerProfile p && p == PowerProfile.Turbo);
+            if (turbo && turboItem == null)
+            {
+                powerMenu.DropDownItems.Add(CreatePowerItem("Turbo", PowerProfile.Turbo));
+            }
+            else if (!turbo && turboItem != null)
+            {
+                powerMenu.DropDownItems.Remove(turboItem);
+                turboItem.Dispose();
+            }
         }
 
         // Performance and Turbo are refused by the firmware on battery (and below the
         // charge floor): grey them out with a reason instead of letting clicks no-op.
         powerMenu.DropDownOpening += (_, _) =>
         {
+            SyncPowerMenuCapabilities(AcerWmiManager.IsEcoModeSupported(), AcerWmiManager.IsTurboModeSupported());
             bool overclockOk = AcerWmiManager.IsOverclockModeAvailable();
             var (onAc, _) = AcerWmiManager.GetPowerState();
             foreach (ToolStripItem entry in powerMenu.DropDownItems)
@@ -100,16 +128,23 @@ public partial class TrayApplication : ApplicationContext
             }
         };
 
-        if (AcerWmiManager.IsEcoModeSupported())
+        bool initialEco = AcerWmiManager.HasTestingProfileOverride
+            ? AcerWmiManager.IsEcoModeSupported()
+            : SettingsManager.GetInt("IsEcoSupported", 0) == 1;
+        bool initialTurbo = AcerWmiManager.HasTestingProfileOverride
+            ? AcerWmiManager.IsTurboModeSupported()
+            : SettingsManager.GetInt("IsTurboSupported", 0) == 1;
+
+        if (initialEco)
         {
-            AddPowerItem("Eco", PowerProfile.Eco);
+            powerMenu.DropDownItems.Add(CreatePowerItem("Eco", PowerProfile.Eco));
         }
-        AddPowerItem("Quiet", PowerProfile.Quiet);
-        AddPowerItem("Balanced", PowerProfile.Balanced);
-        AddPowerItem("Performance", PowerProfile.Performance);
-        if (AcerWmiManager.IsTurboModeSupported())
+        powerMenu.DropDownItems.Add(CreatePowerItem("Quiet", PowerProfile.Quiet));
+        powerMenu.DropDownItems.Add(CreatePowerItem("Balanced", PowerProfile.Balanced));
+        powerMenu.DropDownItems.Add(CreatePowerItem("Performance", PowerProfile.Performance));
+        if (initialTurbo)
         {
-            AddPowerItem("Turbo", PowerProfile.Turbo);
+            powerMenu.DropDownItems.Add(CreatePowerItem("Turbo", PowerProfile.Turbo));
         }
 
         menu.Items.Add(powerMenu);

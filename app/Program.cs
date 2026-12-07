@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -12,6 +13,7 @@ namespace Nitrous;
 
 static class Program
 {
+    internal static readonly long ProcessStartTimestamp = Stopwatch.GetTimestamp();
     private static Mutex? mutex = null;
     public const string AppMutexName = "Nitrous_SingleInstance_Mutex_Lock";
 
@@ -77,80 +79,91 @@ static class Program
             }
         }
 
-        // 1. TRANSIENT UI MODE: Run the dashboard directly
+        // 1. TRANSIENT UI MODE: Run the dashboard directly (NoInlining keeps WPF assemblies out of Tray startup)
         if ((args.Length > 0 && (args[0] == "--ui" || Array.Exists(args, a => a == "--ui"))) || isIfeoLaunch)
         {
-            LogManager.Initialize(isUiProcess: true, forceDebug: isDebugArg ? true : null);
-            SettingsManager.SetProcessRole(isUiProcess: true);
-            EnsureTrayRunning();
-
-            // Strictly enforce single-instance Dashboard UI via named mutex
-            using var uiMutex = new Mutex(true, DashboardMutexName, out bool isOnlyUiInstance);
-            if (!isOnlyUiInstance)
-            {
-                LogManager.Info("Another UI process is already active. Signaling existing dashboard.", "Program");
-                SignalExistingDashboard();
-                return;
-            }
-
-            // Create named event to listen for subsequent activation signals (e.g. repeated Nitro button presses)
-            using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DashboardEventName);
-
-            // Create named event to listen for settings sync signals from Tray
-            using var syncEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TrayToUiSettingsEventName);
-
-            // Enforce software rendering for WPF UI to ensure the dashboard process NEVER
-            // creates Direct3D devices on the discrete NVIDIA GPU or prevents D3Cold sleep.
-            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-
-            var app = new System.Windows.Application();
-            app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
-            {
-                Source = new Uri("pack://application:,,,/Nitrous;component/Ui/Styles/DashboardStyles.xaml", UriKind.Absolute)
-            });
-            app.DispatcherUnhandledException += (s, e) =>
-            {
-                LogManager.Error("Unhandled WPF UI Dispatcher exception", e.Exception, "WpfDispatcher");
-            };
-
-            var dashboard = new NitrousDashboard();
-
-            // Register background wait on the threadpool with zero CPU/thread polling overhead
-            var waitHandleReg = ThreadPool.RegisterWaitForSingleObject(showEvent, (state, timedOut) =>
-            {
-                dashboard.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    dashboard.RestoreAndActivate();
-                }));
-            }, null, Timeout.Infinite, false);
-
-            var syncHandleReg = ThreadPool.RegisterWaitForSingleObject(syncEvent, (state, timedOut) =>
-            {
-                LogManager.SyncSettings();
-                dashboard.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    dashboard.RefreshDashboardState();
-                    if (dashboard.DataContext is DashboardViewModel vm)
-                    {
-                        vm.SyncSettings();
-                    }
-                }));
-            }, null, Timeout.Infinite, false);
-
-            try
-            {
-                app.Run(dashboard);
-            }
-            finally
-            {
-                waitHandleReg.Unregister(null);
-                syncHandleReg.Unregister(null);
-            }
-
+            RunDashboardUi(isDebugArg);
             return;
         }
 
         // 2. BACKGROUND ENGINE MODE: Runs purely in the system tray
+        RunTrayEngine(args, isDebugArg);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunDashboardUi(bool isDebugArg)
+    {
+        LogManager.Initialize(isUiProcess: true, forceDebug: isDebugArg ? true : null);
+        SettingsManager.SetProcessRole(isUiProcess: true);
+        EnsureTrayRunning();
+
+        // Strictly enforce single-instance Dashboard UI via named mutex
+        using var uiMutex = new Mutex(true, DashboardMutexName, out bool isOnlyUiInstance);
+        if (!isOnlyUiInstance)
+        {
+            LogManager.Info("Another UI process is already active. Signaling existing dashboard.", "Program");
+            SignalExistingDashboard();
+            return;
+        }
+
+        // Create named event to listen for subsequent activation signals (e.g. repeated Nitro button presses)
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, DashboardEventName);
+
+        // Create named event to listen for settings sync signals from Tray
+        using var syncEvent = new EventWaitHandle(false, EventResetMode.AutoReset, TrayToUiSettingsEventName);
+
+        // Enforce software rendering for WPF UI to ensure the dashboard process NEVER
+        // creates Direct3D devices on the discrete NVIDIA GPU or prevents D3Cold sleep.
+        System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
+        var app = new System.Windows.Application();
+        app.Resources.MergedDictionaries.Add(new Nitrous.Ui.Styles.SharedResourceDictionary
+        {
+            Source = new Uri("pack://application:,,,/Nitrous;component/Ui/Styles/DashboardStyles.xaml", UriKind.Absolute)
+        });
+        app.DispatcherUnhandledException += (s, e) =>
+        {
+            LogManager.Error("Unhandled WPF UI Dispatcher exception", e.Exception, "WpfDispatcher");
+        };
+
+        var dashboard = new NitrousDashboard();
+
+        // Register background wait on the threadpool with zero CPU/thread polling overhead
+        var waitHandleReg = ThreadPool.RegisterWaitForSingleObject(showEvent, (state, timedOut) =>
+        {
+            dashboard.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                dashboard.RestoreAndActivate();
+            }));
+        }, null, Timeout.Infinite, false);
+
+        var syncHandleReg = ThreadPool.RegisterWaitForSingleObject(syncEvent, (state, timedOut) =>
+        {
+            LogManager.SyncSettings();
+            dashboard.Dispatcher.BeginInvoke(new Action(() =>
+            {
+                dashboard.RefreshDashboardState();
+                if (dashboard.DataContext is DashboardViewModel vm)
+                {
+                    vm.SyncSettings();
+                }
+            }));
+        }, null, Timeout.Infinite, false);
+
+        try
+        {
+            app.Run(dashboard);
+        }
+        finally
+        {
+            waitHandleReg.Unregister(null);
+            syncHandleReg.Unregister(null);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RunTrayEngine(string[] args, bool isDebugArg)
+    {
         LogManager.Initialize(isUiProcess: false, forceDebug: isDebugArg ? true : null);
         SettingsManager.SetProcessRole(isUiProcess: false);
 
@@ -206,12 +219,6 @@ static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        if (!AcerWmiManager.IsHardwareSupported())
-        {
-            LogManager.Warn("AcerGamingFunction hardware not detected. Nitrous engine shutting down.", "Program");
-            return;
-        }
-
         try
         {
             Application.Run(new TrayApplication());
@@ -221,6 +228,34 @@ static class Program
             TrayApplication.TriggerExitFanReset();
             ReleaseAppMutex();
         }
+    }
+
+    internal static bool WaitForHardwareSupport(
+        Func<bool>? probe = null,
+        Action<int>? sleep = null,
+        Action? onRetry = null,
+        int maxAttempts = 5,
+        int retryDelayMs = 500)
+    {
+        var check = probe ?? AcerWmiManager.IsHardwareSupported;
+        var wait = sleep ?? Thread.Sleep;
+        var reset = onRetry ?? (probe == null ? AcerCapabilitiesProvider.Invalidate : null);
+        int attempts = Math.Max(1, maxAttempts);
+
+        for (int attempt = 1; attempt <= attempts; attempt++)
+        {
+            if (check()) return true;
+            if (attempt < attempts)
+            {
+                reset?.Invoke();
+                if (retryDelayMs > 0)
+                {
+                    wait(retryDelayMs);
+                }
+            }
+        }
+
+        return false;
     }
 
     public static void ReleaseAppMutex()

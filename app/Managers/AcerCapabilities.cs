@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Management;
+using Microsoft.Win32;
 using Nitrous.Enums;
 
 namespace Nitrous.Managers;
@@ -76,6 +77,7 @@ internal static class AcerCapabilitiesProvider
     private static readonly object Gate = new();
     private static AcerCapabilities? _cached;
     private static AcerCapabilities? _testOverride;
+    internal static Action? OnProbeCalledForTesting;
 
     internal static void SetTestCapabilities(AcerCapabilities? overrideCaps)
     {
@@ -114,6 +116,7 @@ internal static class AcerCapabilitiesProvider
 
     private static AcerCapabilities Probe()
     {
+        OnProbeCalledForTesting?.Invoke();
         var (manufacturer, model, bios) = ReadIdentity();
         var smbios = AcerSmbios.Read();
         var wmi = ProbeWmi();
@@ -134,7 +137,54 @@ internal static class AcerCapabilitiesProvider
         return capabilities;
     }
 
-    private static (string? Manufacturer, string? Model, string? Bios) ReadIdentity()
+    private static (string? Manufacturer, string? Model, string? Bios) ReadIdentity() =>
+        ReadIdentity(ReadIdentityFromRegistry, ReadIdentityFromWmi);
+
+    internal static (string? Manufacturer, string? Model, string? Bios) ReadIdentity(
+        Func<(string? Manufacturer, string? Model, string? Bios)> registryReader,
+        Func<(string? Manufacturer, string? Model, string? Bios)> wmiFallback)
+    {
+        var (manufacturer, model, bios) = registryReader();
+        if (!string.IsNullOrWhiteSpace(manufacturer) &&
+            !string.IsNullOrWhiteSpace(model) &&
+            !string.IsNullOrWhiteSpace(bios))
+        {
+            return (manufacturer, model, bios);
+        }
+
+        var wmi = wmiFallback();
+        return (
+            string.IsNullOrWhiteSpace(manufacturer) ? wmi.Manufacturer : manufacturer,
+            string.IsNullOrWhiteSpace(model) ? wmi.Model : model,
+            string.IsNullOrWhiteSpace(bios) ? wmi.Bios : bios);
+    }
+
+    private static (string? Manufacturer, string? Model, string? Bios) ReadIdentityFromRegistry()
+    {
+        try
+        {
+            using var biosKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            if (biosKey == null) return (null, null, null);
+
+            static string? Clean(object? raw)
+            {
+                string? s = raw?.ToString()?.Trim();
+                return string.IsNullOrWhiteSpace(s) ? null : s;
+            }
+
+            return (
+                Clean(biosKey.GetValue("SystemManufacturer")),
+                Clean(biosKey.GetValue("SystemProductName")),
+                Clean(biosKey.GetValue("BIOSVersion")));
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"BIOS registry identity lookup failed: {ex.Message}", "Capabilities");
+            return (null, null, null);
+        }
+    }
+
+    private static (string? Manufacturer, string? Model, string? Bios) ReadIdentityFromWmi()
     {
         string? manufacturer = null, model = null, bios = null;
 

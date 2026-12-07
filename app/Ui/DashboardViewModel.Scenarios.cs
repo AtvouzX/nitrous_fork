@@ -141,15 +141,50 @@ public partial class DashboardViewModel
         ScenarioDcPowerModes.Add(PowerProfile.Performance);
         if (IsTurboSupported) ScenarioDcPowerModes.Add(PowerProfile.Turbo);
 
-        try
+        if (IsTestHost())
         {
-            ScenarioRgbSupported = AcerKeyboard.IsAvailable()
-                                   && AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1;
+            try
+            {
+                ScenarioRgbSupported = AcerKeyboard.IsAvailable()
+                                       && AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1;
+            }
+            catch (Exception ex)
+            {
+                ScenarioRgbSupported = false;
+                LogManager.Debug($"Scenario RGB support probe failed: {ex.Message}", "ScenarioVM");
+            }
         }
-        catch (Exception ex)
+        else
         {
             ScenarioRgbSupported = false;
-            LogManager.Debug($"Scenario RGB support probe failed: {ex.Message}", "ScenarioVM");
+            var startupToken = _lifecycleCts.Token;
+            Task.Run(() =>
+            {
+                if (startupToken.IsCancellationRequested || _disposed) return;
+                bool supported = false;
+                try
+                {
+                    supported = AcerKeyboard.IsAvailable()
+                                && AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1;
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug($"Scenario RGB support probe failed: {ex.Message}", "ScenarioVM");
+                }
+                if (startupToken.IsCancellationRequested || _disposed) return;
+
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished && dispatcher.Thread.IsAlive)
+                {
+                    dispatcher.InvokeAsync(() =>
+                    {
+                        if (!startupToken.IsCancellationRequested && !_disposed)
+                        {
+                            ScenarioRgbSupported = supported;
+                        }
+                    });
+                }
+            }, startupToken);
         }
 
         CreateScenarioCommand = new RelayCommand(_ => RunScenarioAction(CreateScenario), _ => _scenarioProfiles.Count < ScenarioProfileCodec.MaxProfiles);

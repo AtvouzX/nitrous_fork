@@ -540,8 +540,9 @@ public class DashboardAndTrayUiTests
     {
         RunInSta(() =>
         {
-            var window = new NitrousDashboard();
             int origMode = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+            AcerWmiManager.SetPowerStateReaderForTesting(() => (true, 100));
+            var window = new NitrousDashboard();
             try
             {
                 // Test switching to Quiet
@@ -567,6 +568,7 @@ public class DashboardAndTrayUiTests
             }
             finally
             {
+                AcerWmiManager.SetPowerStateReaderForTesting(null);
                 SettingsManager.Save("LastPowerMode", origMode);
                 window.Close();
             }
@@ -1399,6 +1401,16 @@ public class DashboardAndTrayUiTests
 
             try
             {
+                AcerWmiManager.SetActivePowerModeReaderForTesting(() => initialProfile);
+                AcerWmiManager.SetPowerStateReaderForTesting(() => (newAcState, 100));
+                AcerWmiManager.SetSupportedProfilesForTesting(new[]
+                {
+                    PowerProfile.Quiet,
+                    PowerProfile.Balanced,
+                    PowerProfile.Performance,
+                    PowerProfile.Turbo
+                });
+
                 SettingsManager.Save("AutoSwitch", 1);
                 SettingsManager.Save("LastPowerMode", (int)initialProfile);
                 SettingsManager.Save("LastAcPowerMode", (int)(newAcState ? targetProfile : initialProfile));
@@ -1415,6 +1427,9 @@ public class DashboardAndTrayUiTests
             }
             finally
             {
+                AcerWmiManager.SetSupportedProfilesForTesting(null);
+                AcerWmiManager.SetPowerStateReaderForTesting(null);
+                AcerWmiManager.SetActivePowerModeReaderForTesting(null);
                 SettingsManager.Save("AutoSwitch", origAutoSwitch);
                 SettingsManager.Save("LastPowerMode", origLastPower);
                 SettingsManager.Save("LastAcPowerMode", origAcPower);
@@ -2349,10 +2364,24 @@ public class DashboardAndTrayUiTests
                 var dict = window.Resources.MergedDictionaries.FirstOrDefault();
                 Assert.NotNull(dict);
 
-                foreach (var key in dict.Keys)
+                var allDicts = new System.Collections.Generic.List<ResourceDictionary>();
+                void Collect(ResourceDictionary current)
                 {
-                    if (dict[key] is Style style)
+                    allDicts.Add(current);
+                    foreach (var child in current.MergedDictionaries)
                     {
+                        Collect(child);
+                    }
+                }
+                Collect(dict);
+
+                int auditedStyles = 0;
+                foreach (var d in allDicts)
+                foreach (var key in d.Keys)
+                {
+                    if (d[key] is Style style)
+                    {
+                        auditedStyles++;
                         foreach (var setter in style.Setters.OfType<Setter>())
                         {
                             Assert.False(setter.Value == DependencyProperty.UnsetValue,
@@ -2374,6 +2403,7 @@ public class DashboardAndTrayUiTests
                         }
                     }
                 }
+                Assert.True(auditedStyles > 0, "Expected at least one Style in merged resource dictionaries.");
             }
             finally
             {

@@ -24,7 +24,7 @@ public class ChamferCardTests
             {
                 if (Application.Current == null)
                 {
-                    _ = new Application();
+                    _ = new Application { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
                 }
                 action();
             }

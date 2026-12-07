@@ -72,6 +72,21 @@ public static class NitroKeyManager
         // No-op: IFEO is retired; NitroKeyHook handles physical key presses directly.
     }
 
+    internal const string LegacyIfeoPurgedKey = "LegacyIfeoPurged_v1";
+
+    /// <summary>
+    /// Runs <see cref="PurgeLegacyIfeoIntegration"/> at most once per machine/user setting,
+    /// avoiding repeated HKLM and System32 scans on every boot.
+    /// </summary>
+    public static bool PurgeLegacyIfeoIntegrationIfNeeded(Action? purgeAction = null)
+    {
+        if (SettingsManager.GetInt(LegacyIfeoPurgedKey, 0) == 1) return false;
+
+        (purgeAction ?? PurgeLegacyIfeoIntegration)();
+        SettingsManager.Save(LegacyIfeoPurgedKey, 1);
+        return true;
+    }
+
     /// <summary>
     /// Completely removes legacy IFEO registry hooks, deletes zero-byte dummy files from System32,
     /// and removes legacy Launcher.vbs scripts from user AppData.

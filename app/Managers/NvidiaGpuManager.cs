@@ -175,7 +175,6 @@ public partial class NvidiaGpuManager : IDisposable
     {
         MigrateLegacyDefaultOffsets();
         MigrateLegacyGpuSources();
-        InitializeNvAPI();
     }
 
     private static void MigrateLegacyDefaultOffsets()
@@ -206,8 +205,12 @@ public partial class NvidiaGpuManager : IDisposable
         }
     }
 
+    internal static Action? OnInitializeNvApiAttemptForTesting;
+
     private void InitializeNvAPI(bool allowWake = false)
     {
+        OnInitializeNvApiAttemptForTesting?.Invoke();
+
         // Guard against binding unmanaged GPU driver handles in test host environments
         string procName = Process.GetCurrentProcess().ProcessName;
         if (procName.Contains("testhost", StringComparison.OrdinalIgnoreCase) ||

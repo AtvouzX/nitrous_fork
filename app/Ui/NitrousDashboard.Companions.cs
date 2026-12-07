@@ -165,6 +165,7 @@ public partial class NitrousDashboard
         }
 
         var vm = (DashboardViewModel)DataContext;
+        vm.EnsureStartupTaskCheckedAsync();
         _activeServicesWindow = new AcerServicesWindow(vm)
         {
             Owner = this,

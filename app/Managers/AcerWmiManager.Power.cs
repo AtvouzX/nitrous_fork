@@ -57,6 +57,9 @@ public static partial class AcerWmiManager
     private static bool? _isTurboSupportedCached;
     private static System.Collections.Generic.IReadOnlyList<PowerProfile>? _supportedProfilesOverride;
 
+    internal static bool HasTestingProfileOverride =>
+        _supportedProfilesOverride != null || _isTurboSupportedCached.HasValue;
+
     internal static void SetSupportedProfilesForTesting(System.Collections.Generic.IReadOnlyList<PowerProfile>? profiles)
     {
         _supportedProfilesOverride = profiles;

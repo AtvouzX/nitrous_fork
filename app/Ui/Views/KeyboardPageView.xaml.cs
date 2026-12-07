@@ -51,9 +51,34 @@ public partial class KeyboardPageView : UserControl
     {
         InitializeComponent();
         InitializeStickyKeys();
-        InitializeKeyboardLighting();
+        InitializeKeyboardLightingOptions();
         RefreshHotkeys();
         RefreshBacklightUi();
+
+        if (NvidiaGpuManager.IsTestHost())
+        {
+            InitializeKeyboardLighting();
+        }
+        else
+        {
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    bool available = AcerKeyboard.IsAvailable();
+                    bool zoned = AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1;
+                    bool supportsEffects = AcerKeyboard.SupportsEffects;
+                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        Dispatcher.InvokeAsync(() => ApplyKeyboardLightingAvailability(available, zoned, supportsEffects));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogManager.Debug($"Async keyboard lighting probe failed: {ex.Message}", "KeyboardView");
+                }
+            });
+        }
     }
 
     private void InitializeStickyKeys()
@@ -120,14 +145,11 @@ public partial class KeyboardPageView : UserControl
         }
     }
 
-    public void InitializeKeyboardLighting()
+    private void InitializeKeyboardLightingOptions()
     {
         _keyboardLoading = true;
         try
         {
-            _keyboardAvailable = AcerKeyboard.IsAvailable();
-            _keyboardZoned = AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1;
-
             for (int i = 0; i < AcerKeyboard.ZoneCount; i++)
             {
                 _zoneColors[i] = KeyboardColor.FromHex(SettingsManager.Get($"KbZone{i + 1}", _zoneColors[i].ToHex()));
@@ -143,6 +165,30 @@ public partial class KeyboardPageView : UserControl
             int selected = Array.FindIndex(KeyboardEffects, e => e.Name == savedEffect);
             KeyboardEffectBox.SelectedIndex = selected >= 0 ? selected : 0;
             _keyboardEffect = KeyboardEffects[KeyboardEffectBox.SelectedIndex].Effect;
+            UpdateZoneButtons();
+        }
+        finally
+        {
+            _keyboardLoading = false;
+        }
+    }
+
+    public void InitializeKeyboardLighting()
+    {
+        InitializeKeyboardLightingOptions();
+        ApplyKeyboardLightingAvailability(
+            AcerKeyboard.IsAvailable(),
+            AcerCapabilitiesProvider.Current.Smbios.KeyboardColor != 1,
+            AcerKeyboard.SupportsEffects);
+    }
+
+    private void ApplyKeyboardLightingAvailability(bool available, bool zoned, bool supportsEffects)
+    {
+        _keyboardLoading = true;
+        try
+        {
+            _keyboardAvailable = available;
+            _keyboardZoned = zoned;
 
             GrdZoneSwatches.Visibility = _keyboardZoned ? Visibility.Visible : Visibility.Collapsed;
             TxtLightingStatus.Text = !_keyboardAvailable
@@ -151,11 +197,10 @@ public partial class KeyboardPageView : UserControl
                     ? "Single-color keyboard"
                     : string.Empty;
 
-            KeyboardEffectBox.IsEnabled = _keyboardAvailable && AcerKeyboard.SupportsEffects;
-            KeyboardEffectBox.ToolTip = _keyboardAvailable && !AcerKeyboard.SupportsEffects
+            KeyboardEffectBox.IsEnabled = _keyboardAvailable && supportsEffects;
+            KeyboardEffectBox.ToolTip = _keyboardAvailable && !supportsEffects
                 ? "This keyboard exposes static zone colors only; effects need the ENE HID controller."
                 : null;
-            UpdateZoneButtons();
         }
         finally
         {

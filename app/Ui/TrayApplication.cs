@@ -75,17 +75,11 @@ public partial class TrayApplication : ApplicationContext
     public TrayApplication()
     {
         Instance = this;
-        Icon appIcon = SystemIcons.Shield;
-        try
-        {
-            appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
-        }
-        catch (Exception ex)
-        {
-            LogManager.Debug($"Could not extract app icon: {ex.Message}", "Tray");
-        }
 
-        trayIcon = new NotifyIcon { Icon = appIcon, Visible = true, Text = "Nitrous" };
+        // Ensure _osd handle exists on the UI thread immediately for instant Caps/Num Lock OSD marshalling
+        _ = _osd.Handle;
+
+        trayIcon = new NotifyIcon { Icon = SystemIcons.Shield, Visible = false, Text = "Nitrous" };
         trayIcon.MouseClick += (s, e) =>
         {
             if (e.Button == MouseButtons.Left) ShowDashboard();
@@ -93,106 +87,77 @@ public partial class TrayApplication : ApplicationContext
 
         BuildContextMenu();
 
-        // Ensure _osd handle exists on the UI thread for cross-thread marshalling
-        _ = _osd.Handle;
-
-        if (!IsTestHost())
+        if (IsTestHost())
         {
-            LogManager.Info("TrayApplication initializing background engine...", "Tray");
-            SystemEvents.PowerModeChanged += OnPowerStateChanged;
-            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
-            SystemEvents.SessionEnding += OnSessionEnding;
-
             try
             {
-                _settingsSyncEvent =
-                    new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
-                _settingsSyncReg = ThreadPool.RegisterWaitForSingleObject(_settingsSyncEvent, (state, timedOut) =>
-                {
-                    LogManager.SyncSettings();
-                    ReloadHotkeysIfChanged();
-                    SyncBacklightSettingsIfChanged();
-                    ReloadScenariosIfChanged();
-                    SyncLockKeyOsdSetting();
-                }, null, Timeout.Infinite, false);
+                trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
             }
             catch (Exception ex)
             {
-                LogManager.Warn($"Failed to register settings sync listener in Tray: {ex.Message}", "Tray");
+                LogManager.Debug($"Could not extract app icon: {ex.Message}", "Tray");
             }
+            trayIcon.Visible = true;
+            return;
+        }
 
-            _ = Task.Run(() => UpdateManager.CheckForUpdatesAsync(true, () => Exit(null, EventArgs.Empty)));
+        // Install keyboard hook FIRST so Caps/Num Lock OSD and Nitro key respond immediately before Shell/Explorer IPC
+        _nitroHook = new NitroKeyHook();
+        _nitroHook.NitroKeyPressed += (s, e) => ShowDashboard();
+        _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
+        _nitroHook.LockKeyToggled += (_, e) => TriggerLockKeyOsd(e.Key, e.IsOn);
 
-            _nitroHook = new NitroKeyHook();
-            _nitroHook.NitroKeyPressed += (s, e) => ShowDashboard();
-            _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
-            _nitroHook.LockKeyToggled += (_, e) => TriggerLockKeyOsd(e.Key, e.IsOn);
+        LogManager.Info("TrayApplication initializing background engine...", "Tray");
+        SystemEvents.PowerModeChanged += OnPowerStateChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.SessionEnding += OnSessionEnding;
 
-            _hotkeys.HotkeyPressed += OnCustomHotkeyPressed;
-            ReloadHotkeys();
-            InitializeScenarioSyncBaselines();
-            StartScenarioWatcher();
-            _lastSyncedBacklightLevel = AcerWmiManager.GetBacklightLevel();
-            _lastSyncedBacklightTimeout = AcerWmiManager.GetBacklightTimeout();
+        ScheduleDeferredTrayIconActivation();
 
-            try
+        try
+        {
+            _settingsSyncEvent =
+                new EventWaitHandle(false, EventResetMode.AutoReset, Program.UiToTraySettingsEventName);
+            _settingsSyncReg = ThreadPool.RegisterWaitForSingleObject(_settingsSyncEvent, (state, timedOut) =>
             {
-                _backlightHotkeyWatcher = new BacklightHotkeyWatcher();
-                _backlightHotkeyWatcher.BacklightHotkeyPressed += (_, _) => OnHardwareBacklightHotkey();
-                _backlightHotkeyWatcher.Start();
-            }
-            catch (Exception ex)
-            {
-                LogManager.Debug($"Backlight hotkey watcher init failed: {ex.Message}", "Tray");
-            }
+                LogManager.SyncSettings();
+                ReloadHotkeysIfChanged();
+                SyncBacklightSettingsIfChanged();
+                ReloadScenariosIfChanged();
+                SyncLockKeyOsdSetting();
+            }, null, Timeout.Infinite, false);
+        }
+        catch (Exception ex)
+        {
+            LogManager.Warn($"Failed to register settings sync listener in Tray: {ex.Message}", "Tray");
+        }
 
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    var token = _engineCts.Token;
-                    // Clean up any legacy IFEO registry entries, dummy System32 files, or AppData scripts
-                    NitroKeyManager.PurgeLegacyIfeoIntegration();
+        ScheduleDeferredUpdateCheck();
 
-                    // Initial quick memory trim after JIT compilation
-                    await Task.Delay(2000, token);
-                    MemoryHelper.TrimWorkingSet();
+        _hotkeys.HotkeyPressed += OnCustomHotkeyPressed;
+        ReloadHotkeys();
+        InitializeScenarioSyncBaselines();
+        StartScenarioWatcher();
+        _lastSyncedBacklightLevel = AcerWmiManager.GetBacklightLevel();
+        _lastSyncedBacklightTimeout = AcerWmiManager.GetBacklightTimeout();
 
-                    await Task.Delay(6000, token);
-                    if (token.IsCancellationRequested || Volatile.Read(ref _cleanedUp) != 0) return;
+        try
+        {
+            _backlightHotkeyWatcher = new BacklightHotkeyWatcher();
+            _backlightHotkeyWatcher.BacklightHotkeyPressed += (_, _) => OnHardwareBacklightHotkey();
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"Backlight hotkey watcher init failed: {ex.Message}", "Tray");
+        }
 
-                    bool isOnline = SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online;
-                    if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
-                    {
-                        _wasOnAcPower = isOnline;
-                        await ApplyScenarioAsync(ScenarioStore.GetActiveId(), "Boot");
-                        ApplyNonScenarioPowerEffects(isOnline);
-                    }
-                    else
-                    {
-                        ApplyPowerSettings(true);
+        StartHardwareBootTask();
 
-                        if (ShouldApplyBootOc(isOnline))
-                        {
-                            var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
-                                (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance));
-                            await _gpuManager.ApplyProfileOcAsync(bootProfile, isOnline);
-                        }
-                    }
-
-                    // Final trim after all boot settings are applied
-                    MemoryHelper.TrimWorkingSet();
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (ObjectDisposedException ex)
-                {
-                    LogManager.Debug($"Boot engine disposed during startup: {ex.Message}", "Tray");
-                }
-            });
-
-            StartBackgroundEngine();
+        if (LogManager.IsDebugEnabled)
+        {
+            LogManager.Debug(
+                $"Tray ready in {Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
+                "Startup");
         }
     }
 
@@ -338,11 +303,6 @@ public partial class TrayApplication : ApplicationContext
     {
         LogManager.Info($"Session ending (Reason: {e.Reason}). Triggering fan reset to Auto.", "Tray");
         TriggerExitFanReset();
-    }
-
-    internal static bool ShouldApplyBootOc(bool isOnline)
-    {
-        return isOnline && SettingsManager.GetInt("AutoApplyGpuClocks", 1) == 1;
     }
 
     internal void ApplyPowerSettings(bool isStartup = false, bool? isOnlineOverride = null)

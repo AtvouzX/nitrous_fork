@@ -114,6 +114,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
 
     private volatile bool _disposed;
     private volatile bool _userMutatedPowerOrGpu;
+    private int _startupTaskCheckStarted;
     private readonly CancellationTokenSource _lifecycleCts = new();
 
     public DashboardViewModel() : this(new NvidiaGpuManager())
@@ -192,7 +193,6 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                 var actualMode = AcerWmiManager.GetActivePowerMode();
                 bool isTurbo = AcerWmiManager.IsTurboModeSupported();
                 bool isEco = AcerWmiManager.IsEcoModeSupported();
-                bool isTaskEnabled = StartupManager.CheckStartupTask();
 
                 int core = 0, memory = 0;
                 bool hasClocks = false;
@@ -246,13 +246,6 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
                         }
                     }
 
-                    if (_startupTaskState == null)
-                    {
-                        _startupTaskState = isTaskEnabled;
-                        OnPropertyChanged(nameof(RunOnStartup));
-                        OnPropertyChanged(nameof(ShowLockKeyOsdAutostartAdvisory));
-                    }
-
                     if (!_userMutatedPowerOrGpu && hasClocks)
                     {
                         GpuCoreOffset = _gpuManager.ClampCoreOffset(core);
@@ -284,6 +277,42 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         }
 
         StartTelemetryPolling();
+    }
+
+    internal void EnsureStartupTaskCheckedAsync(Func<bool>? checkProbe = null)
+    {
+        if (IsTestHost() && checkProbe == null) return;
+        if (Interlocked.CompareExchange(ref _startupTaskCheckStarted, 1, 0) != 0) return;
+
+        var token = _lifecycleCts.Token;
+        Task.Run(() =>
+        {
+            if (token.IsCancellationRequested || _disposed) return;
+
+            bool isTaskEnabled = (checkProbe ?? StartupManager.CheckStartupTask)();
+            if (token.IsCancellationRequested || _disposed) return;
+
+            void Apply()
+            {
+                if (token.IsCancellationRequested || _disposed) return;
+                if (_startupTaskState == null)
+                {
+                    _startupTaskState = isTaskEnabled;
+                    OnPropertyChanged(nameof(RunOnStartup));
+                    OnPropertyChanged(nameof(ShowLockKeyOsdAutostartAdvisory));
+                }
+            }
+
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished && dispatcher.Thread.IsAlive)
+            {
+                dispatcher.InvokeAsync(Apply);
+            }
+            else
+            {
+                Apply();
+            }
+        }, token);
     }
 
     private void InitializeGpuTelemetryState()
