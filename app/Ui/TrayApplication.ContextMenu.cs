@@ -9,14 +9,17 @@ namespace Nitrous.Ui;
 
 public partial class TrayApplication : ApplicationContext
 {
-    private void BuildContextMenu()
+    private void EnsureContextMenuBuilt()
     {
+        if (_contextMenuBuilt) return;
+        _contextMenuBuilt = true;
+
         trayIcon.ContextMenuStrip?.Dispose();
         var menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = true, ShowItemToolTips = true };
 
         var openItem = new ToolStripMenuItem("Open Nitrous", null, (s, e) => ShowDashboard())
         {
-            Font = BoldMenuFont
+            Font = GetBoldMenuFont()
         };
         menu.Items.Add(openItem);
         menu.Items.Add(new ToolStripSeparator());
@@ -54,7 +57,7 @@ public partial class TrayApplication : ApplicationContext
                         _ = CpuPowerManager.ApplyProfileLimitsAsync(resolved, isOnline);
                     }
 
-                    await _gpuManager.ApplyProfileOcAsync(resolved, isOnline);
+                    await EnsureGpuManager().ApplyProfileOcAsync(resolved, isOnline);
                     TriggerProfileOsd(resolved);
 
                     foreach (ToolStripItem sibling in powerMenu.DropDownItems)
@@ -206,12 +209,12 @@ public partial class TrayApplication : ApplicationContext
                             string pName = SettingsManager.Get("ActiveFanCurvePreset", "Auto");
                             if (pName == "Auto") pName = activeMode.ToString();
                             
-                            var cpuCurve = FanCurveHelper.LoadCurveFromRegistry($"CpuCurve_{pName}", FanCurveHelper.GetDefaultCpuCurve(activeMode));
-                            var gpuCurve = FanCurveHelper.LoadCurveFromRegistry($"GpuCurve_{pName}", FanCurveHelper.GetDefaultGpuCurve(activeMode));
+                            var cpuCurve = FanCurvePoints.LoadCurveFromRegistry($"CpuCurve_{pName}", FanCurvePoints.GetDefaultCpuCurve(activeMode));
+                            var gpuCurve = FanCurvePoints.LoadCurveFromRegistry($"GpuCurve_{pName}", FanCurvePoints.GetDefaultGpuCurve(activeMode));
                             var telem = AcerWmiManager.GetSystemTelemetry();
-                            int cpuSpd = FanCurveHelper.GetClampedSpeed(cpuCurve, telem.CpuTemp > 0 ? telem.CpuTemp : 50);
+                            int cpuSpd = FanCurvePoints.GetClampedSpeed(cpuCurve, telem.CpuTemp > 0 ? telem.CpuTemp : 50);
                             int gpuTemp = telem.GpuTemp > 0 ? telem.GpuTemp : telem.CpuTemp;
-                            int gpuSpd = FanCurveHelper.GetClampedSpeed(gpuCurve, gpuTemp > 0 ? gpuTemp : 50);
+                            int gpuSpd = FanCurvePoints.GetClampedSpeed(gpuCurve, gpuTemp > 0 ? gpuTemp : 50);
 
                             if (await AcerWmiManager.SetFansAsync(FanProfile.Medium, cpuSpd, gpuSpd))
                             {
@@ -280,6 +283,7 @@ public partial class TrayApplication : ApplicationContext
         // Synchronize checkmarks immediately and whenever the menu or submenus open
         SyncMenuCheckedStates();
         UpdateFanMenuStatus();
+        RebuildScenarioMenu();
         menu.Opening += (s, e) => { SyncMenuCheckedStates(); UpdateFanMenuStatus(); };
         powerMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();
         fanMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();

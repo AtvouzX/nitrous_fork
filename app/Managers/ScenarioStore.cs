@@ -61,6 +61,28 @@ public static class ScenarioStore
     }
 
     /// <summary>
+    /// Fast startup check: returns <c>false</c> immediately without JSON deserialization
+    /// when Scenario profiles are already persisted; seeds defaults only on first run.
+    /// </summary>
+    public static bool EnsureSeeded(Action? seedAction = null)
+    {
+        if (SettingsManager.Get(ProfilesKey, (string?)null) != null)
+        {
+            return false;
+        }
+
+        if (seedAction != null)
+        {
+            seedAction();
+        }
+        else
+        {
+            SeedIfAbsent();
+        }
+        return true;
+    }
+
+    /// <summary>
     /// First-run seed: three presets, Daily Use snapshots current settings so an
     /// upgrade changes nothing. Master switch stays off until the user opts in.
     /// </summary>

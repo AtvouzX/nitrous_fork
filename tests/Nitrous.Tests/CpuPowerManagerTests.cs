@@ -120,4 +120,23 @@ public class CpuPowerManagerTests
         Assert.False(CpuPowerManager.CheckAllPowerWritesSucceeded(0, 5, 0, 0, 0, 0, 0));
         Assert.False(CpuPowerManager.CheckAllPowerWritesSucceeded(0, 0, 0, 0, 0, 0, 1));
     }
+
+    [Theory]
+    [InlineData(0u, 0u, 0u, 0u, 0u, 0u, 0u, true)]
+    [InlineData(0u, 0u, 2u, 0u, 0u, 2u, 0u, true)]
+    [InlineData(0u, 0u, 2u, 0u, 0u, 0u, 0u, true)]
+    [InlineData(0u, 2u, 0u, 0u, 0u, 0u, 0u, false)]
+    [InlineData(2u, 0u, 0u, 0u, 0u, 0u, 0u, false)]
+    [InlineData(0u, 0u, 0u, 2u, 0u, 0u, 0u, false)]
+    [InlineData(0u, 0u, 0u, 0u, 2u, 0u, 0u, false)]
+    [InlineData(0u, 0u, 2u, 0u, 0u, 2u, 2u, false)]
+    [InlineData(0u, 0u, 5u, 0u, 0u, 2u, 0u, false)]
+    public void EvaluateInProcessWriteResult_AllowsErrorFileNotFoundOnlyOnBoostWrites(
+        uint acMinErr, uint acMaxErr, uint acBoostErr,
+        uint dcMinErr, uint dcMaxErr, uint dcBoostErr,
+        uint setActiveErr, bool expected)
+    {
+        Assert.Equal(expected, CpuPowerManager.EvaluateInProcessWriteResult(
+            acMinErr, acMaxErr, acBoostErr, dcMinErr, dcMaxErr, dcBoostErr, setActiveErr));
+    }
 }

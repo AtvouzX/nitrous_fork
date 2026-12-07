@@ -24,7 +24,8 @@ public partial class ScenariosWindow : Window
         _viewModel = viewModel;
         DataContext = _viewModel;
 
-        // Hardware-limited devices: hide unsupported RGB editors.
+        // Hardware-limited devices: probe RGB support off the Dashboard launch path and hide if unsupported.
+        _viewModel.EnsureScenarioRgbProbedAsync();
         ApplyRgbVisibility();
 
         UpdateScenarioStatusText();
@@ -39,6 +40,12 @@ public partial class ScenariosWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(DashboardViewModel.ScenarioRgbSupported))
+        {
+            ApplyRgbVisibility();
+            return;
+        }
+
         if (e.PropertyName is null
             || e.PropertyName.StartsWith("ScenarioZoneColor", StringComparison.Ordinal)
             || e.PropertyName == nameof(DashboardViewModel.SelectedScenario))

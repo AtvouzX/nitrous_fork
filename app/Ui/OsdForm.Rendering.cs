@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using Nitrous.Enums;
 using Nitrous.Helpers;
+using Nitrous.Interop;
 
 namespace Nitrous.Ui;
 
@@ -206,22 +207,57 @@ public partial class OsdForm
         return path;
     }
 
-    private static string ResolveFontFamily(string[] candidates, string fallback)
+    private static string? _cachedTitleFontFamily;
+    private static string? _cachedSubtitleFontFamily;
+
+    internal static string ResolveFontFamily(
+        string[] candidates,
+        string fallback,
+        Func<string, bool>? isInstalled = null)
     {
-        var installed = FontFamily.Families;
+        var probe = isInstalled ?? IsFontInstalledGdi;
 
         foreach (var name in candidates)
         {
-            foreach (var family in installed)
+            if (!string.IsNullOrWhiteSpace(name) && probe(name))
             {
-                if (string.Equals(family.Name, name, StringComparison.OrdinalIgnoreCase))
-                {
-                    return name;
-                }
+                return name;
             }
         }
 
         return fallback;
+    }
+
+    private static bool IsFontInstalledGdi(string faceName)
+    {
+        if (string.IsNullOrWhiteSpace(faceName) || faceName.Length >= 32) return false;
+
+        IntPtr hdc = User32.GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return false;
+
+        try
+        {
+            bool found = false;
+            var lf = new User32.LOGFONTW
+            {
+                lfCharSet = User32.DEFAULT_CHARSET,
+                lfFaceName = faceName
+            };
+
+            User32.EnumFontFamExProc callback = (IntPtr _, IntPtr _, uint _, IntPtr _) =>
+            {
+                found = true;
+                return 0; // Stop at first matching font face
+            };
+
+            User32.EnumFontFamiliesExW(hdc, ref lf, callback, IntPtr.Zero, 0);
+            GC.KeepAlive(callback);
+            return found;
+        }
+        finally
+        {
+            User32.ReleaseDC(IntPtr.Zero, hdc);
+        }
     }
 
     private static void DrawProfileIcon(Graphics g, Rectangle bounds, Color color, PowerProfile profile)

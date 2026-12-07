@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Windows.Input;
 
 namespace Nitrous.Helpers;
@@ -38,9 +39,12 @@ public static class HotkeyFormatter
         if ((mods & ModShift) != 0) label += "Shift + ";
         if ((mods & ModAlt) != 0) label += "Alt + ";
 
-        string keyName = KeyInterop.KeyFromVirtualKey((int)vk).ToString();
-        return label + keyName;
+        return label + FormatVirtualKey(vk);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string FormatVirtualKey(uint vk) =>
+        KeyInterop.KeyFromVirtualKey((int)vk).ToString();
 
     /// <summary>
     /// Parses a serialized hotkey string ("{modifiers}|{virtualKey}") into modifier flags and virtual key code.

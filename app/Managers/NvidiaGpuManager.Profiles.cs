@@ -74,7 +74,7 @@ public partial class NvidiaGpuManager
         // when on AC, or when we previously enabled it in this session and must turn it off.
         if (wantWhisper || online || _lastAppliedWhisperMode == true)
         {
-            SetWhisperMode(wantWhisper);
+            await Task.Run(() => SetWhisperMode(wantWhisper)).ConfigureAwait(false);
         }
 
         if (!online || !IsGpuAwake())

@@ -25,21 +25,29 @@ public partial class DashboardPageView : UserControl
         else
         {
             SetLcdOverdriveVisible(false);
-            _ = Task.Run(() =>
+            void OnLoaded(object sender, RoutedEventArgs e)
             {
-                try
+                Loaded -= OnLoaded;
+                Dispatcher.InvokeAsync(() =>
                 {
-                    var state = AcerWmiManager.GetLcdOverdrive();
-                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    _ = Task.Run(() =>
                     {
-                        Dispatcher.InvokeAsync(() => ApplyLcdOverdriveState(state));
-                    }
-                }
-                catch (Exception ex)
-                {
-                    LogManager.Debug($"Async LCD Overdrive probe failed: {ex.Message}", "DashboardView");
-                }
-            });
+                        try
+                        {
+                            var state = AcerWmiManager.GetLcdOverdrive();
+                            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                            {
+                                Dispatcher.InvokeAsync(() => ApplyLcdOverdriveState(state));
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            LogManager.Debug($"Async LCD Overdrive probe failed: {ex.Message}", "DashboardView");
+                        }
+                    });
+                }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+            }
+            Loaded += OnLoaded;
         }
     }
 

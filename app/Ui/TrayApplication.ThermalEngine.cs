@@ -13,8 +13,8 @@ namespace Nitrous.Ui;
 public partial class TrayApplication : ApplicationContext
 {
     private PowerProfile? _cachedProfile;
-    private List<System.Windows.Point>? _cachedCpuCurve;
-    private List<System.Windows.Point>? _cachedGpuCurve;
+    private List<FanCurvePoint>? _cachedCpuCurve;
+    private List<FanCurvePoint>? _cachedGpuCurve;
     private long _cachedCurveVersion = -1;
     private string _lastObservedFanMode = "";
     private string _lastObservedFanPreset = "";
@@ -76,11 +76,11 @@ public partial class TrayApplication : ApplicationContext
                     if (sleepAction == NvidiaGpuManager.GpuSleepAction.AutoApply)
                     {
                         var activeMode = (PowerProfile)SettingsManager.GetInt("LastPowerMode", (int)PowerProfile.Performance);
-                        _ = _gpuManager.ApplyProfileOcAsync(activeMode, isAcOnline);
+                        _ = EnsureGpuManager().ApplyProfileOcAsync(activeMode, isAcOnline);
                     }
                     else if (sleepAction == NvidiaGpuManager.GpuSleepAction.ResetHandle)
                     {
-                        _gpuManager.ResetGpuHandle();
+                        _gpuManager?.ResetGpuHandle();
                     }
 
                     // 1b. Evaluate keyboard backlight 30s timeout watchdog.
@@ -182,8 +182,8 @@ public partial class TrayApplication : ApplicationContext
                                 _cachedProfile = activeMode;
                                 _lastObservedFanPreset = pName;
                                 _cachedCurveVersion = currentCurveVersion;
-                                _cachedCpuCurve = FanCurveHelper.LoadCurveFromRegistry($"CpuCurve_{pName}", FanCurveHelper.GetDefaultCpuCurve(activeMode));
-                                _cachedGpuCurve = FanCurveHelper.LoadCurveFromRegistry($"GpuCurve_{pName}", FanCurveHelper.GetDefaultGpuCurve(activeMode));
+                                _cachedCpuCurve = FanCurvePoints.LoadCurveFromRegistry($"CpuCurve_{pName}", FanCurvePoints.GetDefaultCpuCurve(activeMode));
+                                _cachedGpuCurve = FanCurvePoints.LoadCurveFromRegistry($"GpuCurve_{pName}", FanCurvePoints.GetDefaultGpuCurve(activeMode));
                                 _lastAppliedCpuSpeed = -1;
                                 _lastAppliedGpuSpeed = -1;
                                 _cpuRamp.Reset();
@@ -191,10 +191,10 @@ public partial class TrayApplication : ApplicationContext
                             }
 
                             // 4. Interpolate raw target speeds
-                            int targetCpuSpeed = FanCurveHelper.GetClampedSpeed(_cachedCpuCurve, telemetry.CpuTemp);
+                            int targetCpuSpeed = FanCurvePoints.GetClampedSpeed(_cachedCpuCurve, telemetry.CpuTemp);
                             int targetGpuSpeed = effectiveGpuTemp == 0
                                 ? targetCpuSpeed
-                                : FanCurveHelper.GetClampedSpeed(_cachedGpuCurve, effectiveGpuTemp);
+                                : FanCurvePoints.GetClampedSpeed(_cachedGpuCurve, effectiveGpuTemp);
 
                             // 5. Apply Hysteresis & Ramp-Down:
                             // Ramp-up: Immediate (protects hardware)

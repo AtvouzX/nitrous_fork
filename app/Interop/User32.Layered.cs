@@ -9,6 +9,39 @@ public static partial class User32
     public const byte AC_SRC_OVER = 0x00;
     public const byte AC_SRC_ALPHA = 0x01;
     public const int WS_EX_LAYERED = 0x00080000;
+    public const byte DEFAULT_CHARSET = 1;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct LOGFONTW
+    {
+        public int lfHeight;
+        public int lfWidth;
+        public int lfEscapement;
+        public int lfOrientation;
+        public int lfWeight;
+        public byte lfItalic;
+        public byte lfUnderline;
+        public byte lfStrikeOut;
+        public byte lfCharSet;
+        public byte lfOutPrecision;
+        public byte lfClipPrecision;
+        public byte lfQuality;
+        public byte lfPitchAndFamily;
+
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string lfFaceName;
+    }
+
+    public delegate int EnumFontFamExProc(IntPtr lpelfe, IntPtr lpntme, uint fontType, IntPtr lParam);
+
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode, EntryPoint = "EnumFontFamiliesExW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    public static extern int EnumFontFamiliesExW(
+        IntPtr hdc,
+        ref LOGFONTW lpLogfont,
+        EnumFontFamExProc lpProc,
+        IntPtr lParam,
+        uint dwFlags);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT

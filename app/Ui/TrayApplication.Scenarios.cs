@@ -89,7 +89,7 @@ public partial class TrayApplication : ApplicationContext
     {
         try
         {
-            ScenarioStore.SeedIfAbsent();
+            ScenarioStore.EnsureSeeded();
             _lastScenarioActiveId = ScenarioStore.GetActiveId();
             _lastScenarioApplyRequest = ScenarioStore.GetApplyRequest();
         }
@@ -137,7 +137,7 @@ public partial class TrayApplication : ApplicationContext
 
     private void TriggerScenarioOsd(ScenarioProfile profile, PowerProfile effectiveMode)
     {
-        _osd.ShowProfile(profile.Name, OsdThemeHelper.GetAccent(effectiveMode), effectiveMode);
+        MarshalToUi(() => EnsureOsd().ShowProfile(profile.Name, OsdThemeHelper.GetAccent(effectiveMode), effectiveMode));
     }
 
     /// <summary>Settings-sync entry: applies only when active profile or apply nonce changed.</summary>
@@ -301,7 +301,7 @@ public partial class TrayApplication : ApplicationContext
             }
 
             // GPU offsets stay keyed by PowerProfile; existing AC/awake gating inside.
-            _ = _gpuManager.ApplyProfileOcAsync(plan.EffectiveMode, onAc);
+            _ = EnsureGpuManager().ApplyProfileOcAsync(plan.EffectiveMode, onAc);
 
             ApplyScenarioKeyboard(profile, previousTimeout);
 

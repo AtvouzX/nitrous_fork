@@ -169,7 +169,45 @@ public static partial class AcerWmiManager
 
         try
         {
-            // Grabbing a fresh instance ensures the COM object is alive and connected
+            if (string.Equals(className, AcerWmiProtocol.GamingClass, StringComparison.Ordinal))
+            {
+                lock (_wmiLock)
+                {
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        var instance = GetGamingFunctionInstance();
+                        if (instance == null) return false;
+                        try
+                        {
+                            using var inParams = instance.GetMethodParameters(methodName);
+                            inParams["gmInput"] = gmInput;
+                            using var outParams = instance.InvokeMethod(methodName, inParams, null);
+                            return true;
+                        }
+                        catch (Exception ex) when (attempt == 0)
+                        {
+                            if (LogManager.IsDebugEnabled)
+                            {
+                                LogManager.Debug($"Cached AcerGamingFunction {methodName} stale ({ex.Message}); retrying", "AcerWmi");
+                            }
+                            try
+                            {
+                                _cachedGamingFunction?.Dispose();
+                            }
+                            catch (Exception disposeEx)
+                            {
+                                if (LogManager.IsDebugEnabled)
+                                {
+                                    LogManager.Debug($"Stale AcerGamingFunction dispose failed: {disposeEx.Message}", "AcerWmi");
+                                }
+                            }
+                            _cachedGamingFunction = null;
+                        }
+                    }
+                }
+            }
+
+            // Grabbing a fresh instance ensures the COM object is alive and connected for non-cached classes
             using var searcher = new ManagementObjectSearcher(@"root\wmi", $"SELECT * FROM {className}");
             using var collection = searcher.Get();
             bool invoked = false;
@@ -179,7 +217,7 @@ public static partial class AcerWmiManager
                 {
                     using var inParams = instance.GetMethodParameters(methodName);
                     inParams["gmInput"] = gmInput;
-                    instance.InvokeMethod(methodName, inParams, null);
+                    using var outParams = instance.InvokeMethod(methodName, inParams, null);
                     invoked = true;
                 }
             }

@@ -209,6 +209,9 @@ public static class CpuPowerManager
                _lastDcMin == dcMin && _lastDcMax == dcMax && _lastDcBoost == dcBoost;
     }
 
+    internal const uint ErrorFileNotFound = 2;
+    private static int _loggedMissingBoostGuid;
+
     internal static bool CheckAllPowerWritesSucceeded(params uint[] errorCodes)
     {
         foreach (uint code in errorCodes)
@@ -216,6 +219,19 @@ public static class CpuPowerManager
             if (code != 0) return false;
         }
         return true;
+    }
+
+    internal static bool EvaluateInProcessWriteResult(
+        uint acMinErr, uint acMaxErr, uint acBoostErr,
+        uint dcMinErr, uint dcMaxErr, uint dcBoostErr,
+        uint setActiveErr)
+    {
+        if (!CheckAllPowerWritesSucceeded(acMinErr, acMaxErr, dcMinErr, dcMaxErr, setActiveErr))
+            return false;
+
+        bool acBoostOk = acBoostErr == 0 || acBoostErr == ErrorFileNotFound;
+        bool dcBoostOk = dcBoostErr == 0 || dcBoostErr == ErrorFileNotFound;
+        return acBoostOk && dcBoostOk;
     }
 
     private static bool ApplyInProcessLimits(int acMin, int acMax, int acBoost, int dcMin, int dcMax, int dcBoost)
@@ -241,10 +257,17 @@ public static class CpuPowerManager
             uint r6 = Powrprof.PowerWriteDCValueIndex(IntPtr.Zero, ref activeScheme, ref subGroup, ref setBoost, (uint)dcBoost);
 
             uint r7 = Powrprof.PowerSetActiveScheme(IntPtr.Zero, ref activeScheme);
-            if (!CheckAllPowerWritesSucceeded(r1, r2, r3, r4, r5, r6, r7))
+            if (!EvaluateInProcessWriteResult(r1, r2, r3, r4, r5, r6, r7))
             {
                 LogManager.Warn($"In-process power limit write returned non-zero status ({r1},{r2},{r3},{r4},{r5},{r6},{r7}); falling back to powercfg.", "CpuPower");
                 return false;
+            }
+
+            if ((r3 == ErrorFileNotFound || r6 == ErrorFileNotFound) &&
+                Interlocked.Exchange(ref _loggedMissingBoostGuid, 1) == 0 &&
+                LogManager.IsDebugEnabled)
+            {
+                LogManager.Debug("PERFBOOSTMODE GUID absent in active power scheme; relying on PROCTHROTTLEMAX cap.", "CpuPower");
             }
             return true;
         }

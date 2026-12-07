@@ -27,11 +27,11 @@ public partial class TrayApplication
             return false;
         }
 
-        if (!_osd.IsDisposed && _osd.IsHandleCreated && _osd.InvokeRequired)
+        if (!_uiMarshal.IsDisposed && _uiMarshal.IsHandleCreated && _uiMarshal.InvokeRequired)
         {
             try
             {
-                _osd.BeginInvoke(new Action(ReloadHotkeys));
+                _uiMarshal.BeginInvoke(new Action(ReloadHotkeys));
                 return true;
             }
             catch (Exception ex)
@@ -143,7 +143,7 @@ public partial class TrayApplication
             _ = CpuPowerManager.ApplyProfileLimitsAsync(resolved, isOnline);
         }
 
-        _ = _gpuManager.ApplyProfileOcAsync(resolved, isOnline);
+        _ = EnsureGpuManager().ApplyProfileOcAsync(resolved, isOnline);
         TriggerProfileOsd(resolved);
     }
 
@@ -152,7 +152,7 @@ public partial class TrayApplication
         LastOsdProfile = profile;
         Color osdColor = OsdThemeHelper.GetAccent(profile);
 
-        _osd.ShowProfile($"{profile} MODE", osdColor, profile);
+        MarshalToUi(() => EnsureOsd().ShowProfile($"{profile} MODE", osdColor, profile));
     }
 
     internal void SyncLockKeyOsdSetting()
@@ -164,6 +164,6 @@ public partial class TrayApplication
     public void TriggerLockKeyOsd(LockKeyKind key, bool isOn)
     {
         LastOsdLockKey = (key, isOn);
-        _osd.ShowLockKey(key, isOn);
+        MarshalToUi(() => EnsureOsd().ShowLockKey(key, isOn));
     }
 }

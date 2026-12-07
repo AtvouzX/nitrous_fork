@@ -32,7 +32,7 @@ public partial class TrayApplication
             }
 
             WaitForShellTrayWindow(token: token);
-            if (token.IsCancellationRequested || Volatile.Read(ref _cleanedUp) != 0 || _osd.IsDisposed || !_osd.IsHandleCreated)
+            if (token.IsCancellationRequested || Volatile.Read(ref _cleanedUp) != 0 || _uiMarshal.IsDisposed || !_uiMarshal.IsHandleCreated)
             {
                 extractedIcon?.Dispose();
                 return;
@@ -40,7 +40,7 @@ public partial class TrayApplication
 
             try
             {
-                _osd.BeginInvoke(() =>
+                _uiMarshal.BeginInvoke(() =>
                 {
                     if (Volatile.Read(ref _cleanedUp) != 0 || token.IsCancellationRequested)
                     {
@@ -95,6 +95,7 @@ public partial class TrayApplication
     {
         _ = Task.Run(async () =>
         {
+            bool priorityRestored = false;
             try
             {
                 var token = _engineCts.Token;
@@ -104,7 +105,12 @@ public partial class TrayApplication
                     {
                         try
                         {
-                            _backlightHotkeyWatcher?.Start();
+                            if (Volatile.Read(ref _cleanedUp) == 0 && !token.IsCancellationRequested)
+                            {
+                                _backlightHotkeyWatcher = new BacklightHotkeyWatcher();
+                                _backlightHotkeyWatcher.BacklightHotkeyPressed += (_, _) => OnHardwareBacklightHotkey();
+                                _backlightHotkeyWatcher.Start();
+                            }
                         }
                         catch (Exception ex)
                         {
@@ -115,17 +121,7 @@ public partial class TrayApplication
                     onUnsupported: () =>
                     {
                         LogManager.Warn("AcerGamingFunction hardware not detected. Nitrous engine shutting down.", "Program");
-                        if (Volatile.Read(ref _cleanedUp) == 0 && !_osd.IsDisposed && _osd.IsHandleCreated)
-                        {
-                            try
-                            {
-                                _osd.BeginInvoke(() => Exit(null, EventArgs.Empty));
-                            }
-                            catch (Exception ex)
-                            {
-                                LogManager.Debug($"Tray unsupported exit marshal failed: {ex.Message}", "Tray");
-                            }
-                        }
+                        MarshalToUi(() => Exit(null, EventArgs.Empty));
                     },
                     token))
                 {
@@ -149,16 +145,20 @@ public partial class TrayApplication
                     {
                         var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
                             (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance));
-                        await _gpuManager.ApplyProfileOcAsync(bootProfile, isOnline);
+                        await EnsureGpuManager().ApplyProfileOcAsync(bootProfile, isOnline);
                     }
                 }
 
-                if (LogManager.IsDebugEnabled)
-                {
-                    LogManager.Debug(
-                        $"Boot profile applied in {Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
-                        "Startup");
-                }
+                LogManager.Info(
+                    Program.FormatStartupSummary(
+                        "Tray",
+                        _trayReadyMs,
+                        Program.GetElapsedSinceProcessStartMs(),
+                        Program.GetElapsedSinceOsProcessStartMs()),
+                    "Startup");
+
+                Program.RestoreNormalPriority();
+                priorityRestored = true;
 
                 // One-time legacy IFEO cleanup, capability cache refresh, and startup task XML schema upgrade
                 bool ecoSupported = AcerWmiManager.IsEcoModeSupported();
@@ -189,6 +189,13 @@ public partial class TrayApplication
             catch (Exception ex)
             {
                 LogManager.Warn($"Hardware boot task failed: {ex.Message}", "Tray");
+            }
+            finally
+            {
+                if (!priorityRestored)
+                {
+                    Program.RestoreNormalPriority();
+                }
             }
         });
     }

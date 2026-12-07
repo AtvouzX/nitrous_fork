@@ -12,10 +12,22 @@ public partial class TrayApplication : ApplicationContext
 {
     private readonly NotifyIcon trayIcon;
     private readonly NitroKeyHook? _nitroHook;
-    private readonly NvidiaGpuManager _gpuManager = new();
+    private NvidiaGpuManager? _gpuManager;
 
-    internal ContextMenuStrip? ContextMenu => trayIcon?.ContextMenuStrip;
+    private NvidiaGpuManager EnsureGpuManager() => _gpuManager ??= new NvidiaGpuManager();
+
+    internal ContextMenuStrip? ContextMenu
+    {
+        get
+        {
+            EnsureContextMenuBuilt();
+            return trayIcon?.ContextMenuStrip;
+        }
+    }
+
     internal NotifyIcon TrayIcon => trayIcon;
+    internal bool IsOsdCreated => _osd != null;
+    internal bool IsContextMenuBuilt => _contextMenuBuilt;
     private bool? _wasOnAcPower = null;
 
     internal bool? WasOnAcPower
@@ -43,7 +55,10 @@ public partial class TrayApplication : ApplicationContext
     private EventWaitHandle? _settingsSyncEvent;
 
     private readonly GlobalHotkeyManager _hotkeys = new();
-    private readonly OsdForm _osd = new();
+    private readonly Control _uiMarshal = new();
+    private OsdForm? _osd;
+    private bool _contextMenuBuilt;
+    private double _trayReadyMs;
     private BacklightHotkeyWatcher? _backlightHotkeyWatcher;
     private string _lastCyclePowerHotkey = string.Empty;
     private KeyboardBacklightLevel? _lastSyncedBacklightLevel;
@@ -53,7 +68,8 @@ public partial class TrayApplication : ApplicationContext
     private const int HK_CYCLE_POWER = 1;
     private const int HK_DASHBOARD = 99;
 
-    private static readonly Font BoldMenuFont = new(Control.DefaultFont, FontStyle.Bold);
+    private static Font? _boldMenuFont;
+    private static Font GetBoldMenuFont() => _boldMenuFont ??= new Font(Control.DefaultFont, FontStyle.Bold);
 
     public static TrayApplication? Instance { get; private set; }
 
@@ -76,18 +92,30 @@ public partial class TrayApplication : ApplicationContext
     {
         Instance = this;
 
-        // Ensure _osd handle exists on the UI thread immediately for instant Caps/Num Lock OSD marshalling
-        _ = _osd.Handle;
+        // Zero-GDI hidden control handle for instant background-to-UI marshalling
+        _ = _uiMarshal.Handle;
+
+        bool isTestHost = IsTestHost();
+        if (!isTestHost)
+        {
+            // Install keyboard hook FIRST so Caps/Num Lock OSD and Nitro key respond immediately
+            _nitroHook = new NitroKeyHook();
+            _nitroHook.NitroKeyPressed += (s, e) => ShowDashboard();
+            _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
+            _nitroHook.LockKeyToggled += (_, e) => TriggerLockKeyOsd(e.Key, e.IsOn);
+        }
 
         trayIcon = new NotifyIcon { Icon = SystemIcons.Shield, Visible = false, Text = "Nitrous" };
+        trayIcon.MouseDown += (s, e) =>
+        {
+            if (e.Button == MouseButtons.Right) EnsureContextMenuBuilt();
+        };
         trayIcon.MouseClick += (s, e) =>
         {
             if (e.Button == MouseButtons.Left) ShowDashboard();
         };
 
-        BuildContextMenu();
-
-        if (IsTestHost())
+        if (isTestHost)
         {
             try
             {
@@ -100,12 +128,6 @@ public partial class TrayApplication : ApplicationContext
             trayIcon.Visible = true;
             return;
         }
-
-        // Install keyboard hook FIRST so Caps/Num Lock OSD and Nitro key respond immediately before Shell/Explorer IPC
-        _nitroHook = new NitroKeyHook();
-        _nitroHook.NitroKeyPressed += (s, e) => ShowDashboard();
-        _nitroHook.LockKeyTrackingEnabled = SettingsManager.Get("LockKeyOsdEnabled", 0) == 1;
-        _nitroHook.LockKeyToggled += (_, e) => TriggerLockKeyOsd(e.Key, e.IsOn);
 
         LogManager.Info("TrayApplication initializing background engine...", "Tray");
         SystemEvents.PowerModeChanged += OnPowerStateChanged;
@@ -138,27 +160,46 @@ public partial class TrayApplication : ApplicationContext
         ReloadHotkeys();
         InitializeScenarioSyncBaselines();
         StartScenarioWatcher();
-        _lastSyncedBacklightLevel = AcerWmiManager.GetBacklightLevel();
-        _lastSyncedBacklightTimeout = AcerWmiManager.GetBacklightTimeout();
 
-        try
-        {
-            _backlightHotkeyWatcher = new BacklightHotkeyWatcher();
-            _backlightHotkeyWatcher.BacklightHotkeyPressed += (_, _) => OnHardwareBacklightHotkey();
-        }
-        catch (Exception ex)
-        {
-            LogManager.Debug($"Backlight hotkey watcher init failed: {ex.Message}", "Tray");
-        }
+        int savedBacklight = SettingsManager.GetInt("KeyboardBacklightLevel", (int)KeyboardBacklightLevel.Level2);
+        _lastSyncedBacklightLevel = Enum.IsDefined(typeof(KeyboardBacklightLevel), savedBacklight)
+            ? (KeyboardBacklightLevel)savedBacklight
+            : KeyboardBacklightLevel.Level2;
+        _lastSyncedBacklightTimeout = SettingsManager.Get("KeyboardBacklightTimeout", true);
+
+        _trayReadyMs = Program.GetElapsedSinceProcessStartMs();
 
         StartHardwareBootTask();
+    }
 
-        if (LogManager.IsDebugEnabled)
+    private OsdForm EnsureOsd()
+    {
+        if (_osd == null || _osd.IsDisposed)
         {
-            LogManager.Debug(
-                $"Tray ready in {Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
-                "Startup");
+            _osd = new OsdForm();
+            _ = _osd.Handle;
         }
+        return _osd;
+    }
+
+    private void MarshalToUi(Action action)
+    {
+        if (Volatile.Read(ref _cleanedUp) != 0 || _uiMarshal.IsDisposed || !_uiMarshal.IsHandleCreated) return;
+
+        if (_uiMarshal.InvokeRequired)
+        {
+            try
+            {
+                _uiMarshal.BeginInvoke(action);
+            }
+            catch (Exception ex)
+            {
+                LogManager.Debug($"Tray UI marshal failed: {ex.Message}", "Tray");
+            }
+            return;
+        }
+
+        action();
     }
 
 
@@ -385,7 +426,7 @@ public partial class TrayApplication : ApplicationContext
         var refreshMode = (RefreshProfile)SettingsManager.Get("RefreshMode", (int)RefreshProfile.Auto);
         DisplayManager.ApplyRefreshProfile(refreshMode, isOnline);
 
-        _ = _gpuManager.ApplyProfileOcAsync(currentProfile, isOnline);
+        _ = EnsureGpuManager().ApplyProfileOcAsync(currentProfile, isOnline);
     }
 
 
@@ -434,8 +475,11 @@ public partial class TrayApplication : ApplicationContext
         trayIcon.Visible = false;
         trayIcon.ContextMenuStrip?.Dispose();
         trayIcon.Dispose();
-        _osd.Dispose();
-        _gpuManager.Dispose();
+        _osd?.Dispose();
+        _osd = null;
+        _uiMarshal.Dispose();
+        _gpuManager?.Dispose();
+        _gpuManager = null;
         _engineCts.Dispose();
         _scenarioApplyGate.Dispose();
         _hotkeys.Dispose();

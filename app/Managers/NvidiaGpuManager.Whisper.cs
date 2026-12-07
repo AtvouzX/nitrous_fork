@@ -94,10 +94,10 @@ public partial class NvidiaGpuManager
     /// </summary>
     private bool EnsureInitializedForWhisper()
     {
-        if (EnsureInitialized()) return true;
+        if (_internalGpu != null) return true;
         if (IsTestHost()) return true;
 
-        InitializeNvAPI(allowWake: true);
+        InitializeNvAPI(allowWake: true, initializeNvml: false);
         return _internalGpu != null;
     }
 

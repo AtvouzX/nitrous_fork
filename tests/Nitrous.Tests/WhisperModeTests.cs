@@ -196,4 +196,41 @@ public class WhisperModeTests : IDisposable
             else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
         }
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ApplyProfileOcAsync_DoesNotBlockSynchronouslyOnWhisperInvoke()
+    {
+        int origState = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+        using var delegateEntered = new System.Threading.ManualResetEventSlim(false);
+        using var allowDelegateFinish = new System.Threading.ManualResetEventSlim(false);
+        try
+        {
+            NvidiaGpuManager.SetGpuAwakeForTesting(false);
+            NvidiaGpuManager.SetWhisperDelegateForTesting((ref NvidiaGpuManager.NvToppsJpacControl ctl) =>
+            {
+                _calls.Add((ctl.ControlType, ctl.Value));
+                delegateEntered.Set();
+                allowDelegateFinish.Wait(2000);
+                return 0;
+            });
+
+            using var manager = new NvidiaGpuManager();
+            var task = manager.ApplyProfileOcAsync(PowerProfile.Balanced, isAcOnline: true);
+
+            Assert.False(task.IsCompleted, "ApplyProfileOcAsync must yield asynchronously before invoking NvAPI Whisper.");
+            Assert.True(delegateEntered.Wait(2000), "Background Whisper invocation should start promptly.");
+            allowDelegateFinish.Set();
+
+            await task;
+            Assert.Single(_calls);
+            Assert.Equal((0u, 0), _calls[0]);
+            Assert.False(manager.IsNvmlInitializedForTesting);
+        }
+        finally
+        {
+            allowDelegateFinish.Set();
+            if (origState < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
+        }
+    }
 }

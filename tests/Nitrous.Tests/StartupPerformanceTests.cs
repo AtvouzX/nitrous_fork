@@ -64,7 +64,8 @@ public sealed class StartupPerformanceTests : IDisposable
         var doc = XDocument.Parse(xml);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
-        Assert.Equal("5", doc.Descendants(ns + "Priority").Single().Value);
+        Assert.Equal("4", doc.Descendants(ns + "Priority").Single().Value);
+        Assert.True(StartupManager.CurrentTaskSchemaVersion >= 3);
         Assert.Empty(doc.Descendants(ns + "Delay"));
         Assert.Equal("false", doc.Descendants(ns + "DisallowStartIfOnBatteries").Single().Value);
         Assert.Equal("false", doc.Descendants(ns + "StopIfGoingOnBatteries").Single().Value);
@@ -79,9 +80,30 @@ public sealed class StartupPerformanceTests : IDisposable
         var doc = XDocument.Parse(xml);
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
 
-        Assert.Equal("5", doc.Descendants(ns + "Priority").Single().Value);
+        Assert.Equal("4", doc.Descendants(ns + "Priority").Single().Value);
         Assert.Equal("--ui", doc.Descendants(ns + "Arguments").Single().Value);
         Assert.Equal(@"C:\Tools\Nitrous & Co\Nitrous.exe", doc.Descendants(ns + "Command").Single().Value);
+    }
+
+    [Fact]
+    public void Program_Main_IsolatesCrashFanResetViaNoInlining()
+    {
+        var method = typeof(Program).GetMethod(
+            "TryResetTrayFansOnCrash",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        Assert.NotNull(method);
+        Assert.True(
+            (method!.MethodImplementationFlags & System.Reflection.MethodImplAttributes.NoInlining) != 0,
+            "TryResetTrayFansOnCrash must be NoInlining so Main() loads zero WinForms types before Multicore JIT.");
+    }
+
+    [Fact]
+    public void Program_MarkProcessStartTimestamp_ProducesNonZeroElapsedAfterDelay()
+    {
+        Program.MarkProcessStartTimestamp();
+        Thread.Sleep(15);
+        Assert.True(Program.GetElapsedSinceProcessStartMs() >= 5.0);
     }
 
     [Fact]
@@ -653,5 +675,287 @@ public sealed class StartupPerformanceTests : IDisposable
         Assert.False(ok);
         Assert.Equal(0, checks);
         Assert.Empty(sleeps);
+    }
+
+    [Fact]
+    public void TrayApplication_TypeLayout_DoesNotReferenceWpfAssemblies()
+    {
+        var flags = System.Reflection.BindingFlags.Public |
+                    System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance |
+                    System.Reflection.BindingFlags.Static;
+
+        static bool IsWpfType(Type type)
+        {
+            string? asmName = type.Assembly.GetName().Name;
+            if (asmName is "WindowsBase" or "PresentationCore" or "PresentationFramework")
+                return true;
+
+            if (type.IsGenericType)
+            {
+                foreach (var arg in type.GetGenericArguments())
+                {
+                    if (IsWpfType(arg)) return true;
+                }
+            }
+
+            return type.HasElementType && type.GetElementType() is { } elem && IsWpfType(elem);
+        }
+
+        foreach (var field in typeof(TrayApplication).GetFields(flags))
+        {
+            Assert.False(
+                IsWpfType(field.FieldType),
+                $"TrayApplication field '{field.Name}' references WPF type '{field.FieldType.FullName}'.");
+        }
+    }
+
+    [Fact]
+    public void HotkeyFormatter_FormatVirtualKey_IsNoInliningToKeepWpfOutOfTrayParse()
+    {
+        var method = typeof(Nitrous.Helpers.HotkeyFormatter).GetMethod(
+            "FormatVirtualKey",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+
+        Assert.NotNull(method);
+        Assert.True(
+            (method!.MethodImplementationFlags & System.Reflection.MethodImplAttributes.NoInlining) != 0,
+            "FormatVirtualKey must be NoInlining so Tray TryParse never JIT-loads PresentationCore/WindowsBase.");
+    }
+
+    [Fact]
+    public void FanCurvePoint_InterpolateAndClamp_MatchesFanCurveHelperContract()
+    {
+        var curve = Nitrous.Helpers.FanCurvePoints.GetDefaultCpuCurve(Nitrous.Enums.PowerProfile.Balanced);
+        Assert.NotEmpty(curve);
+
+        Assert.Equal(20, Nitrous.Helpers.FanCurvePoints.GetClampedSpeed(curve, 10));
+        Assert.Equal(100, Nitrous.Helpers.FanCurvePoints.GetClampedSpeed(curve, 110));
+        Assert.Equal(35, Nitrous.Helpers.FanCurvePoints.InterpolateSpeed(curve, 45));
+        Assert.Equal(50, Nitrous.Helpers.FanCurvePoints.GetClampedSpeed(null, 50));
+    }
+
+    [Fact]
+    public void ScenarioStore_EnsureSeeded_WhenKeyPresent_SkipsJsonDeserialization()
+    {
+        using var regKey = Registry.CurrentUser.OpenSubKey(RegPath);
+        object? origProfiles = regKey?.GetValue(ScenarioStore.ProfilesKey, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        try
+        {
+            SettingsManager.Save(ScenarioStore.ProfilesKey, "[]");
+            int seedCalls = 0;
+
+            bool seeded = ScenarioStore.EnsureSeeded(() => { seedCalls++; });
+
+            Assert.False(seeded);
+            Assert.Equal(0, seedCalls);
+        }
+        finally
+        {
+            if (origProfiles == null) SettingsManager.Delete(ScenarioStore.ProfilesKey);
+            else SettingsManager.Save(ScenarioStore.ProfilesKey, origProfiles);
+            SettingsManager.InvalidateCache();
+        }
+    }
+
+    [Fact]
+    public void Gdi32_LogFontW_StructSizeMatchesWin32()
+    {
+        Assert.Equal(92, System.Runtime.InteropServices.Marshal.SizeOf<Nitrous.Interop.User32.LOGFONTW>());
+    }
+
+    [Fact]
+    public void OsdForm_ResolveFontFamily_SelectsFirstInstalledAndFallsBackCleanly()
+    {
+        var probed = new System.Collections.Generic.List<string>();
+        string resolved = OsdForm.ResolveFontFamily(
+            ["MissingFontA", "Cascadia Mono", "Consolas"],
+            "Courier New",
+            name =>
+            {
+                probed.Add(name);
+                return name == "Cascadia Mono";
+            });
+
+        Assert.Equal("Cascadia Mono", resolved);
+        Assert.Equal(["MissingFontA", "Cascadia Mono"], probed);
+
+        string fallback = OsdForm.ResolveFontFamily(
+            ["MissingFontA", "MissingFontB"],
+            "Courier New",
+            _ => false);
+        Assert.Equal("Courier New", fallback);
+
+        string liveResolved = OsdForm.ResolveFontFamily(["Consolas", "Courier New"], "monospace");
+        Assert.Equal("Consolas", liveResolved);
+    }
+
+    [Fact]
+    public void TrayApplication_Constructor_DefersOsdAndContextMenuCreationUntilUsed()
+    {
+        RunInSta(() =>
+        {
+            using var tray = new TrayApplication();
+            Assert.False(tray.IsOsdCreated);
+            Assert.False(tray.IsContextMenuBuilt);
+            Assert.Null(tray.TrayIcon.ContextMenuStrip);
+
+            var menu = tray.ContextMenu;
+            Assert.NotNull(menu);
+            Assert.True(tray.IsContextMenuBuilt);
+            Assert.Same(menu, tray.TrayIcon.ContextMenuStrip);
+            Assert.True(menu!.Items.Count >= 7);
+
+            tray.TriggerProfileOsd(Nitrous.Enums.PowerProfile.Balanced);
+            Assert.True(tray.IsOsdCreated);
+            Assert.Equal(Nitrous.Enums.PowerProfile.Balanced, tray.LastOsdProfile);
+        });
+    }
+
+    [Fact]
+    public void Program_GetMulticoreJitProfileRoot_ReturnsLocalAppDataJitDirectory()
+    {
+        string root = Program.GetMulticoreJitProfileRoot();
+        string expectedSuffix = Path.Combine("Nitrous", "jit");
+        Assert.EndsWith(expectedSuffix, root, StringComparison.OrdinalIgnoreCase);
+
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"nitrous-jit-test-{Guid.NewGuid():N}");
+        try
+        {
+            Assert.True(Program.TryStartMulticoreJit("test.jit", tempRoot));
+            Assert.True(Directory.Exists(tempRoot));
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true); } catch { }
+        }
+    }
+
+    [Fact]
+    public void Program_FormatStartupSummary_ContainsElapsedMilestones()
+    {
+        string withTotal = Program.FormatStartupSummary("Tray", 42.3, 185.7, 320.4);
+        Assert.Contains("Tray", withTotal);
+        Assert.Contains("42 ms", withTotal);
+        Assert.Contains("186 ms", withTotal);
+        Assert.Contains("320 ms", withTotal);
+
+        string withoutTotal = Program.FormatStartupSummary("Dashboard", 18.0, 210.0, null);
+        Assert.Contains("Dashboard", withoutTotal);
+        Assert.Contains("18 ms", withoutTotal);
+        Assert.Contains("210 ms", withoutTotal);
+        Assert.DoesNotContain("osStart", withoutTotal);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task DashboardViewModel_DeferredHardwareSync_RunsOnlyOnceWhenTriggered()
+    {
+        using var vm = new DashboardViewModel();
+        int syncCalls = 0;
+        var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>(
+            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+        vm.StartDeferredHardwareSync(() =>
+        {
+            Interlocked.Increment(ref syncCalls);
+            tcs.TrySetResult(true);
+        });
+        vm.StartDeferredHardwareSync(() => Interlocked.Increment(ref syncCalls));
+
+        await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(3000));
+        await System.Threading.Tasks.Task.Delay(50);
+
+        Assert.Equal(1, syncCalls);
+    }
+
+    [Fact]
+    public void DashboardViewModel_ScenarioAppItem_PopulatesPathAndDisplayNameSynchronouslyWithoutBlockingOnIcon()
+    {
+        using var regKey = Registry.CurrentUser.OpenSubKey(RegPath);
+        object? origProfiles = regKey?.GetValue(ScenarioStore.ProfilesKey, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        object? origActiveId = regKey?.GetValue(ScenarioStore.ActiveIdKey, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        object? origSelectedId = regKey?.GetValue(ScenarioStore.SelectedIdKey, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        object? origApplyReq = regKey?.GetValue(ScenarioStore.ApplyRequestKey, null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+
+        try
+        {
+            using var vm = new DashboardViewModel();
+            vm.SelectedScenario = vm.ScenarioProfiles[0];
+            string missingExePath = @"Z:\NonExistent\Dir\FastApp.exe";
+
+            Assert.True(vm.AddLinkedApp(missingExePath));
+            var item = Assert.Single(vm.ScenarioLinkedApps, i => i.Path == missingExePath);
+            Assert.Equal("FastApp", item.DisplayName);
+            Assert.Null(item.Icon);
+        }
+        finally
+        {
+            using var batch = SettingsManager.BeginBatch();
+            void Restore(string k, object? v)
+            {
+                if (v == null) SettingsManager.Delete(k);
+                else SettingsManager.Save(k, v);
+            }
+            Restore(ScenarioStore.ProfilesKey, origProfiles);
+            Restore(ScenarioStore.ActiveIdKey, origActiveId);
+            Restore(ScenarioStore.SelectedIdKey, origSelectedId);
+            Restore(ScenarioStore.ApplyRequestKey, origApplyReq);
+            SettingsManager.InvalidateCache();
+        }
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task DashboardViewModel_EnsureScenarioRgbProbedAsync_UpdatesPropertyAndNotifies()
+    {
+        using var vm = new DashboardViewModel();
+        int probeCalls = 0;
+        var changed = new System.Collections.Generic.List<string?>();
+        var tcs = new System.Threading.Tasks.TaskCompletionSource<bool>(
+            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+        vm.PropertyChanged += (_, e) =>
+        {
+            changed.Add(e.PropertyName);
+            if (e.PropertyName == nameof(DashboardViewModel.ScenarioRgbSupported))
+            {
+                tcs.TrySetResult(true);
+            }
+        };
+
+        bool initial = vm.ScenarioRgbSupported;
+        vm.EnsureScenarioRgbProbedAsync(() =>
+        {
+            Interlocked.Increment(ref probeCalls);
+            return !initial;
+        });
+        vm.EnsureScenarioRgbProbedAsync(() =>
+        {
+            Interlocked.Increment(ref probeCalls);
+            return initial;
+        });
+
+        await System.Threading.Tasks.Task.WhenAny(tcs.Task, System.Threading.Tasks.Task.Delay(3000));
+        await System.Threading.Tasks.Task.Delay(50);
+
+        Assert.Equal(1, probeCalls);
+        Assert.Equal(!initial, vm.ScenarioRgbSupported);
+        Assert.Contains(nameof(DashboardViewModel.ScenarioRgbSupported), changed);
+    }
+
+    [Fact]
+    public void NitrousDashboard_InitialConstruction_DoesNotMarkFirstFrameRenderedBeforeContentRendered()
+    {
+        RunInSta(() =>
+        {
+            var window = new NitrousDashboard();
+            try
+            {
+                Assert.False(window.IsFirstFrameRendered);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
     }
 }

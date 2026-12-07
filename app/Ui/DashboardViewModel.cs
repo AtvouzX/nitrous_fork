@@ -115,6 +115,7 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
     private volatile bool _disposed;
     private volatile bool _userMutatedPowerOrGpu;
     private int _startupTaskCheckStarted;
+    private int _deferredHardwareSyncStarted;
     private readonly CancellationTokenSource _lifecycleCts = new();
 
     public DashboardViewModel() : this(new NvidiaGpuManager())
@@ -183,100 +184,109 @@ public partial class DashboardViewModel : ObservableObject, IDisposable
         InitializeGpuTelemetryState();
         InitializeScenarios(); // after Turbo support resolution for mode list gating
 
-        if (!IsTestHost())
+        StartTelemetryPolling();
+    }
+
+    internal void StartDeferredHardwareSync(Action? customSync = null)
+    {
+        if (IsTestHost() && customSync == null) return;
+        if (Interlocked.CompareExchange(ref _deferredHardwareSyncStarted, 1, 0) != 0) return;
+
+        var startupToken = _lifecycleCts.Token;
+        Task.Run(() =>
         {
-            var startupToken = _lifecycleCts.Token;
-            Task.Run(() =>
+            if (startupToken.IsCancellationRequested || _disposed) return;
+
+            if (customSync != null)
+            {
+                customSync();
+                return;
+            }
+
+            var actualMode = AcerWmiManager.GetActivePowerMode();
+            bool isTurbo = AcerWmiManager.IsTurboModeSupported();
+            bool isEco = AcerWmiManager.IsEcoModeSupported();
+
+            int core = 0, memory = 0;
+            bool hasClocks = false;
+            if (NvidiaGpuManager.IsGpuAwake())
+            {
+                hasClocks = _gpuManager.IsValid && _gpuManager.GetClocks(out core, out memory);
+            }
+
+            if (!hasClocks)
+            {
+                var (fallbackCore, fallbackMemory) = _gpuManager.ResolveProfileOffsets(ActivePowerProfile);
+                core = fallbackCore;
+                memory = fallbackMemory;
+                hasClocks = true;
+            }
+
+            if (startupToken.IsCancellationRequested || _disposed) return;
+
+            // Push fast results back to the UI thread asynchronously
+            Application.Current?.Dispatcher.InvokeAsync(() =>
             {
                 if (startupToken.IsCancellationRequested || _disposed) return;
 
-                var actualMode = AcerWmiManager.GetActivePowerMode();
-                bool isTurbo = AcerWmiManager.IsTurboModeSupported();
-                bool isEco = AcerWmiManager.IsEcoModeSupported();
-
-                int core = 0, memory = 0;
-                bool hasClocks = false;
-                if (NvidiaGpuManager.IsGpuAwake())
+                if (!_userMutatedPowerOrGpu && actualMode.HasValue)
                 {
-                    hasClocks = _gpuManager.IsValid && _gpuManager.GetClocks(out core, out memory);
+                    ActivePowerProfile = actualMode.Value;
                 }
 
-                if (!hasClocks)
+                if (IsTurboSupported != isTurbo)
                 {
-                    var (fallbackCore, fallbackMemory) = _gpuManager.ResolveProfileOffsets(ActivePowerProfile);
-                    core = fallbackCore;
-                    memory = fallbackMemory;
-                    hasClocks = true;
+                    IsTurboSupported = isTurbo;
+                    SettingsManager.Save("IsTurboSupported", isTurbo ? 1 : 0);
                 }
 
-                if (startupToken.IsCancellationRequested || _disposed) return;
-
-                // Push fast results back to the UI thread asynchronously
-                Application.Current?.Dispatcher.InvokeAsync(() =>
+                if (IsEcoSupported != isEco)
                 {
-                    if (startupToken.IsCancellationRequested || _disposed) return;
+                    IsEcoSupported = isEco;
+                    SettingsManager.Save("IsEcoSupported", isEco ? 1 : 0);
+                }
 
-                    if (!_userMutatedPowerOrGpu && actualMode.HasValue)
-                    {
-                        ActivePowerProfile = actualMode.Value;
-                    }
-
-                    if (IsTurboSupported != isTurbo)
-                    {
-                        IsTurboSupported = isTurbo;
-                        SettingsManager.Save("IsTurboSupported", isTurbo ? 1 : 0);
-                    }
-
-                    if (IsEcoSupported != isEco)
-                    {
-                        IsEcoSupported = isEco;
-                        SettingsManager.Save("IsEcoSupported", isEco ? 1 : 0);
-                    }
-
-                    if (!_userMutatedPowerOrGpu)
-                    {
-                        if (!isTurbo && ActivePowerProfile == PowerProfile.Turbo)
-                        {
-                            ActivePowerProfile = PowerProfile.Performance;
-                        }
-
-                        if (!isEco && ActivePowerProfile == PowerProfile.Eco)
-                        {
-                            ActivePowerProfile = PowerProfile.Balanced;
-                        }
-                    }
-
-                    if (!_userMutatedPowerOrGpu && hasClocks)
-                    {
-                        GpuCoreOffset = _gpuManager.ClampCoreOffset(core);
-                        GpuMemoryOffset = _gpuManager.ClampMemoryOffset(memory);
-                    }
-                });
-
-                if (startupToken.IsCancellationRequested || _disposed) return;
-
-                try
+                if (!_userMutatedPowerOrGpu)
                 {
-                    // Use 'Processor Information' and '% Processor Utility' to match Task Manager.
-                    // This is notoriously slow on first access and must NOT be on the UI thread!
-                    var counter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
-                    if (_disposed || startupToken.IsCancellationRequested)
+                    if (!isTurbo && ActivePowerProfile == PowerProfile.Turbo)
                     {
-                        counter.Dispose();
+                        ActivePowerProfile = PowerProfile.Performance;
                     }
-                    else
+
+                    if (!isEco && ActivePowerProfile == PowerProfile.Eco)
                     {
-                        _cpuUsageCounter = counter;
+                        ActivePowerProfile = PowerProfile.Balanced;
                     }
                 }
-                catch (Exception ex)
-                {
-                    LogManager.Debug($"PerformanceCounter init failed: {ex.Message}", "DashboardVM");
-                }
-            }, startupToken);
-        }
 
-        StartTelemetryPolling();
+                if (!_userMutatedPowerOrGpu && hasClocks)
+                {
+                    GpuCoreOffset = _gpuManager.ClampCoreOffset(core);
+                    GpuMemoryOffset = _gpuManager.ClampMemoryOffset(memory);
+                }
+            });
+
+            if (startupToken.IsCancellationRequested || _disposed) return;
+
+            try
+            {
+                // Use 'Processor Information' and '% Processor Utility' to match Task Manager.
+                // This is notoriously slow on first access and must NOT be on the UI thread!
+                var counter = new PerformanceCounter("Processor Information", "% Processor Utility", "_Total", true);
+                if (_disposed || startupToken.IsCancellationRequested)
+                {
+                    counter.Dispose();
+                }
+                else
+                {
+                    _cpuUsageCounter = counter;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.Debug($"PerformanceCounter init failed: {ex.Message}", "DashboardVM");
+            }
+        }, startupToken);
     }
 
     internal void EnsureStartupTaskCheckedAsync(Func<bool>? checkProbe = null)

@@ -93,10 +93,7 @@ public partial class NitroKeyHook : IDisposable
 
     private static IntPtr SetHook(User32.LowLevelKeyboardProc proc)
     {
-        using var curProcess = Process.GetCurrentProcess();
-        using var curModule = curProcess.MainModule;
-        string? moduleName = curModule?.ModuleName;
-        IntPtr hMod = string.IsNullOrEmpty(moduleName) ? IntPtr.Zero : Kernel32.GetModuleHandle(moduleName);
+        IntPtr hMod = Kernel32.GetModuleHandle(null);
         return User32.SetWindowsHookEx(User32.WH_KEYBOARD_LL, proc, hMod, 0);
     }
 

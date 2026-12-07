@@ -65,26 +65,20 @@ public static class FanCurveHelper
         return newCeiling;
     }
 
-    public static List<Point> GetDefaultCpuCurve(PowerProfile profile)
-    {
-        return profile switch
-        {
-            PowerProfile.Eco or PowerProfile.Quiet => [new(30, 20), new(50, 30), new(70, 45), new(85, 60), new(100, 70)],
-            PowerProfile.Performance => [new(30, 40), new(45, 50), new(60, 70), new(80, 90), new(100, 100)],
-            PowerProfile.Turbo => [new(30, 50), new(45, 65), new(60, 80), new(75, 100), new(100, 100)],
-            _ => [new(30, 20), new(45, 35), new(60, 50), new(75, 70), new(100, 100)] // Balanced
-        };
-    }
+    public static List<Point> GetDefaultCpuCurve(PowerProfile profile) =>
+        ToWpfPoints(FanCurvePoints.GetDefaultCpuCurve(profile));
 
-    public static List<Point> GetDefaultGpuCurve(PowerProfile profile)
+    public static List<Point> GetDefaultGpuCurve(PowerProfile profile) =>
+        ToWpfPoints(FanCurvePoints.GetDefaultGpuCurve(profile));
+
+    private static List<Point> ToWpfPoints(IReadOnlyList<FanCurvePoint> source)
     {
-        return profile switch
+        var result = new List<Point>(source.Count);
+        for (int i = 0; i < source.Count; i++)
         {
-            PowerProfile.Eco or PowerProfile.Quiet => [new(30, 20), new(50, 35), new(70, 50), new(85, 65), new(100, 75)],
-            PowerProfile.Performance => [new(30, 40), new(45, 55), new(60, 75), new(80, 95), new(100, 100)],
-            PowerProfile.Turbo => [new(30, 50), new(45, 70), new(60, 85), new(75, 100), new(100, 100)],
-            _ => [new(30, 20), new(45, 40), new(60, 55), new(75, 75), new(100, 100)] // Balanced
-        };
+            result.Add(new Point(source[i].X, source[i].Y));
+        }
+        return result;
     }
 
     public static int InterpolateSpeed(IReadOnlyList<Point>? curve, int currentTemp)
@@ -129,20 +123,10 @@ public static class FanCurveHelper
 
         try
         {
-            var pts = new List<Point>();
-            foreach (var pair in data.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            var pts = new List<FanCurvePoint>();
+            if (FanCurvePoints.TryParsePoints(data, pts))
             {
-                var parts = pair.Split(',');
-                if (parts.Length == 2 && int.TryParse(parts[0], out int x) && int.TryParse(parts[1], out int y))
-                {
-                    pts.Add(new Point(x, y));
-                }
-            }
-
-            if (pts.Count >= 2)
-            {
-                pts.Sort((a, b) => a.X.CompareTo(b.X));
-                return pts;
+                return ToWpfPoints(pts);
             }
 
             return [.. defaultCurve];

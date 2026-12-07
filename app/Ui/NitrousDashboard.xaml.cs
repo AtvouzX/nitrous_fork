@@ -18,6 +18,9 @@ public partial class NitrousDashboard : Window
     private Views.KeyboardPageView? _keyboardPage;
     private Views.SettingsPageView? _settingsPage;
 
+    private bool _firstFrameRendered;
+
+    internal bool IsFirstFrameRendered => _firstFrameRendered;
     internal bool IsGpuPageCreated => _gpuPage != null;
     internal bool IsKeyboardPageCreated => _keyboardPage != null;
     internal bool IsSettingsPageCreated => _settingsPage != null;
@@ -56,21 +59,8 @@ public partial class NitrousDashboard : Window
         UpdateChamferGeometry();
         NavDashBtn.Background = NavActiveBgBrush;
 
+        double ctorMs = Program.GetElapsedSinceProcessStartMs();
         LogManager.Info("NitrousDashboard initialized.", "UI");
-        if (LogManager.IsDebugEnabled)
-        {
-            LogManager.Debug(
-                $"Dashboard constructed in {System.Diagnostics.Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
-                "Startup");
-            void OnFirstContentRendered(object? s, EventArgs e)
-            {
-                ContentRendered -= OnFirstContentRendered;
-                LogManager.Debug(
-                    $"Dashboard first frame rendered in {System.Diagnostics.Stopwatch.GetElapsedTime(Program.ProcessStartTimestamp).TotalMilliseconds:F0} ms",
-                    "Startup");
-            }
-            ContentRendered += OnFirstContentRendered;
-        }
 
         if (IsTestHost())
         {
@@ -78,6 +68,27 @@ public partial class NitrousDashboard : Window
         }
         else
         {
+            void OnFirstContentRendered(object? s, EventArgs e)
+            {
+                ContentRendered -= OnFirstContentRendered;
+                _firstFrameRendered = true;
+                Program.RestoreNormalPriority();
+                dashboardViewModel.StartDeferredHardwareSync();
+                var token = _windowCts.Token;
+                System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (!token.IsCancellationRequested) CheckForPowerModeDrift(marshalToUi: true, token);
+                }, token);
+                LogManager.Info(
+                    Program.FormatStartupSummary(
+                        "Dashboard",
+                        ctorMs,
+                        Program.GetElapsedSinceProcessStartMs(),
+                        Program.GetElapsedSinceOsProcessStartMs()),
+                    "Startup");
+            }
+            ContentRendered += OnFirstContentRendered;
+
             SystemEvents.PowerModeChanged += OnPowerStateChanged;
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
@@ -289,7 +300,7 @@ public partial class NitrousDashboard : Window
             {
                 CheckForPowerModeDrift();
             }
-            else
+            else if (_firstFrameRendered)
             {
                 var token = _windowCts.Token;
                 System.Threading.Tasks.Task.Run(() =>
@@ -522,6 +533,7 @@ public partial class NitrousDashboard : Window
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
+        Program.RestoreNormalPriority();
         LogManager.Info("Dashboard window closed; disposing resources.", "UI");
         SystemEvents.PowerModeChanged -= OnPowerStateChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;

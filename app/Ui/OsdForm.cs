@@ -102,8 +102,13 @@ public partial class OsdForm : Form
         this.StartPosition = FormStartPosition.Manual;
 
         // Nitrous type: JetBrains Mono stack for the profile name, Inter stack for the eyebrow.
-        _titleFont = new Font(ResolveFontFamily(["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas"], FontFamily.GenericMonospace.Name), 20, FontStyle.Bold);
-        _subtitleFont = new Font(ResolveFontFamily(["Inter", "Segoe UI Variable Text", "Segoe UI"], FontFamily.GenericSansSerif.Name), 9, FontStyle.Bold);
+        string titleFamily = _cachedTitleFontFamily ??=
+            ResolveFontFamily(["JetBrains Mono", "Cascadia Mono", "Cascadia Code", "Consolas"], FontFamily.GenericMonospace.Name);
+        string subtitleFamily = _cachedSubtitleFontFamily ??=
+            ResolveFontFamily(["Inter", "Segoe UI Variable Text", "Segoe UI"], FontFamily.GenericSansSerif.Name);
+
+        _titleFont = new Font(titleFamily, 20, FontStyle.Bold);
+        _subtitleFont = new Font(subtitleFamily, 9, FontStyle.Bold);
         _titleBrush = new SolidBrush(OsdThemeHelper.TitleText);
         _subtitleBrush = new SolidBrush(OsdThemeHelper.SubtitleText);
         _dimTitleBrush = new SolidBrush(OsdThemeHelper.LockOffTitleText);

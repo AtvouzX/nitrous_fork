@@ -1,9 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Nitrous.Interop;
 using Nitrous.Managers;
@@ -13,7 +15,13 @@ namespace Nitrous;
 
 static class Program
 {
-    internal static readonly long ProcessStartTimestamp = Stopwatch.GetTimestamp();
+    private static long _processStartTimestamp;
+    internal static long ProcessStartTimestamp =>
+        Volatile.Read(ref _processStartTimestamp) is > 0 and var ts ? ts : Stopwatch.GetTimestamp();
+
+    internal static void MarkProcessStartTimestamp() =>
+        Volatile.Write(ref _processStartTimestamp, Stopwatch.GetTimestamp());
+
     private static Mutex? mutex = null;
     public const string AppMutexName = "Nitrous_SingleInstance_Mutex_Lock";
 
@@ -26,8 +34,11 @@ static class Program
     [STAThread]
     static void Main(string[] args)
     {
-        // Parse debug CLI flags early
+        MarkProcessStartTimestamp();
+
+        // Parse CLI flags early
         bool isDebugArg = false;
+        bool hasUiFlag = false;
         foreach (var arg in args)
         {
             if (string.Equals(arg, "--debug", StringComparison.OrdinalIgnoreCase) ||
@@ -35,30 +46,17 @@ static class Program
                 string.Equals(arg, "--verbose", StringComparison.OrdinalIgnoreCase))
             {
                 isDebugArg = true;
-                break;
+            }
+            else if (string.Equals(arg, "--ui", StringComparison.Ordinal))
+            {
+                hasUiFlag = true;
             }
         }
-
-        // Global crash and unobserved task exception traps
-        AppDomain.CurrentDomain.UnhandledException += (s, e) =>
-        {
-            LogManager.Error("Fatal unhandled AppDomain exception", e.ExceptionObject as Exception, "CrashHandler");
-            if (TrayApplication.Instance != null)
-            {
-                TrayApplication.TriggerExitFanReset();
-            }
-        };
-
-        TaskScheduler.UnobservedTaskException += (s, e) =>
-        {
-            LogManager.Error("Unobserved Task exception", e.Exception, "TaskScheduler");
-            e.SetObserved();
-        };
 
         // Check if launched via IFEO debugger
         // When launched by IFEO, args[0] is the path of the intercepted binary (e.g., PSLauncher.exe, NSLauncher.exe, NitroSense.exe)
         bool isIfeoLaunch = false;
-        if (args.Length > 0)
+        if (!hasUiFlag && args.Length > 0)
         {
             try
             {
@@ -79,8 +77,27 @@ static class Program
             }
         }
 
+        bool isUiMode = hasUiFlag || isIfeoLaunch;
+
+        // Start Multicore JIT BEFORE touching WinForms or WPF types
+        TryStartMulticoreJit(isUiMode ? "ui.jit" : "tray.jit");
+        TryBoostBootPriority();
+
+        // Global crash and unobserved task exception traps
+        AppDomain.CurrentDomain.UnhandledException += (s, e) =>
+        {
+            LogManager.Error("Fatal unhandled AppDomain exception", e.ExceptionObject as Exception, "CrashHandler");
+            TryResetTrayFansOnCrash();
+        };
+
+        TaskScheduler.UnobservedTaskException += (s, e) =>
+        {
+            LogManager.Error("Unobserved Task exception", e.Exception, "TaskScheduler");
+            e.SetObserved();
+        };
+
         // 1. TRANSIENT UI MODE: Run the dashboard directly (NoInlining keeps WPF assemblies out of Tray startup)
-        if ((args.Length > 0 && (args[0] == "--ui" || Array.Exists(args, a => a == "--ui"))) || isIfeoLaunch)
+        if (isUiMode)
         {
             RunDashboardUi(isDebugArg);
             return;
@@ -88,6 +105,15 @@ static class Program
 
         // 2. BACKGROUND ENGINE MODE: Runs purely in the system tray
         RunTrayEngine(args, isDebugArg);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TryResetTrayFansOnCrash()
+    {
+        if (TrayApplication.Instance != null)
+        {
+            TrayApplication.TriggerExitFanReset();
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -207,7 +233,10 @@ static class Program
             }
         }
 
-        UpdateManager.CleanupOldFiles();
+        if (hasReplacedBinary)
+        {
+            _ = Task.Run(UpdateManager.CleanupOldFiles);
+        }
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (s, e) =>
@@ -228,6 +257,86 @@ static class Program
             TrayApplication.TriggerExitFanReset();
             ReleaseAppMutex();
         }
+    }
+
+    internal static void TryBoostBootPriority()
+    {
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            if (current.PriorityClass == ProcessPriorityClass.Normal)
+            {
+                current.PriorityClass = ProcessPriorityClass.AboveNormal;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"Boot priority boost skipped: {ex.Message}", "Startup");
+        }
+    }
+
+    internal static void RestoreNormalPriority()
+    {
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            if (current.PriorityClass != ProcessPriorityClass.Normal)
+            {
+                current.PriorityClass = ProcessPriorityClass.Normal;
+            }
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"Priority restore skipped: {ex.Message}", "Startup");
+        }
+    }
+
+    internal static string GetMulticoreJitProfileRoot() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Nitrous", "jit");
+
+    internal static bool TryStartMulticoreJit(string profileName, string? rootOverride = null)
+    {
+        try
+        {
+            string root = rootOverride ?? GetMulticoreJitProfileRoot();
+            Directory.CreateDirectory(root);
+            ProfileOptimization.SetProfileRoot(root);
+            ProfileOptimization.StartProfile(profileName);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogManager.Debug($"Multicore JIT init skipped ({profileName}): {ex.Message}", "Startup");
+            return false;
+        }
+    }
+
+    internal static double GetElapsedSinceProcessStartMs() =>
+        Stopwatch.GetElapsedTime(ProcessStartTimestamp).TotalMilliseconds;
+
+    internal static double? GetElapsedSinceOsProcessStartMs()
+    {
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            return Math.Max(0, (DateTime.Now - current.StartTime).TotalMilliseconds);
+        }
+        catch (Exception ex)
+        {
+            if (LogManager.IsDebugEnabled) LogManager.Debug($"Process.StartTime read failed: {ex.Message}", "Startup");
+            return null;
+        }
+    }
+
+    internal static string FormatStartupSummary(string role, double stage1Ms, double stage2Ms, double? totalFromOsStartMs)
+    {
+        string core = role == "Tray"
+            ? $"Tray ready in {stage1Ms:F0} ms; boot applied in {stage2Ms:F0} ms"
+            : $"Dashboard ctor in {stage1Ms:F0} ms; first frame in {stage2Ms:F0} ms";
+
+        return totalFromOsStartMs.HasValue
+            ? $"{core} (osStart: {totalFromOsStartMs.Value:F0} ms)"
+            : core;
     }
 
     internal static bool WaitForHardwareSupport(

@@ -24,7 +24,12 @@ public partial class NvidiaGpuManager : IDisposable
 {
     private PhysicalGPU? _internalGpu;
     private int _isAutoApplyingClocks;
+    private bool _nvapiInitialized;
+    private bool _nvmlInitialized;
+    private readonly object _driverLock = new();
     public bool IsValid => _internalGpu != null || (IsGpuAwake() && EnsureInitialized());
+
+    internal bool IsNvmlInitializedForTesting => _nvmlInitialized;
 
     public const int GpuSleepHysteresisCycles = 4; // 4 cycles * 1.5s dashboard / 2s tray = 6s / 8s hold
 
@@ -32,30 +37,45 @@ public partial class NvidiaGpuManager : IDisposable
 
     public void ResetGpuHandle(bool preserveWhisperState = false)
     {
-        _internalGpu = null;
-        _nvmlDeviceHandle = IntPtr.Zero;
-        _lastAutoApplyTick = 0;
-        if (!preserveWhisperState)
+        lock (_driverLock)
         {
-            _lastAppliedWhisperMode = null;
-        }
-        InvalidateWhisperDelegate();
-        try
-        {
-            NVIDIA.Unload();
-        }
-        catch (Exception ex)
-        {
-            LogManager.Debug($"NVIDIA.Unload failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
-        }
+            bool hadNvapi = _nvapiInitialized || _internalGpu != null;
+            bool hadNvml = _nvmlInitialized || _nvmlDeviceHandle != IntPtr.Zero;
 
-        try
-        {
-            NativeNvml.Shutdown();
-        }
-        catch (Exception ex)
-        {
-            LogManager.Debug($"NativeNvml.Shutdown failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
+            _internalGpu = null;
+            _nvmlDeviceHandle = IntPtr.Zero;
+            _nvapiInitialized = false;
+            _nvmlInitialized = false;
+            _lastAutoApplyTick = 0;
+            if (!preserveWhisperState)
+            {
+                _lastAppliedWhisperMode = null;
+            }
+            InvalidateWhisperDelegate();
+
+            if (hadNvapi)
+            {
+                try
+                {
+                    NVIDIA.Unload();
+                }
+                catch (Exception ex)
+                {
+                    if (LogManager.IsDebugEnabled) LogManager.Debug($"NVIDIA.Unload failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
+                }
+            }
+
+            if (hadNvml)
+            {
+                try
+                {
+                    NativeNvml.Shutdown();
+                }
+                catch (Exception ex)
+                {
+                    if (LogManager.IsDebugEnabled) LogManager.Debug($"NativeNvml.Shutdown failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
+                }
+            }
         }
     }
 
@@ -207,7 +227,7 @@ public partial class NvidiaGpuManager : IDisposable
 
     internal static Action? OnInitializeNvApiAttemptForTesting;
 
-    private void InitializeNvAPI(bool allowWake = false)
+    private void InitializeNvAPI(bool allowWake = false, bool initializeNvml = true)
     {
         OnInitializeNvApiAttemptForTesting?.Invoke();
 
@@ -225,51 +245,69 @@ public partial class NvidiaGpuManager : IDisposable
             return;
         }
 
-        try
+        lock (_driverLock)
         {
             try
             {
-                NVIDIA.Unload();
-            }
-            catch
-            {
-            }
-
-            try
-            {
-                NativeNvml.Shutdown();
-            }
-            catch
-            {
-            }
-
-            // Initialize NvAPI for Overclocking
-            InvalidateWhisperDelegate();
-            NVIDIA.Initialize();
-            _internalGpu = GetInternalDiscreteGpu();
-
-            // Initialize NVML for Telemetry
-            if (NativeNvml.Init() == NvmlReturn.Success)
-            {
-                // Grab the handle for the primary GPU (index 0).
-                // Must check return: failed out-param may hold garbage and AV native calls.
-                if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
-                    _nvmlDeviceHandle = IntPtr.Zero;
-
-                // Fetch architecture to set the correct memory divisor for GDDR7 (Blackwell+)
-                if (_nvmlDeviceHandle != IntPtr.Zero &&
-                    NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
-                    NvmlReturn.Success)
+                if (_nvapiInitialized)
                 {
-                    _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
-                    _cachedArchName = arch.ToString();
+                    try
+                    {
+                        NVIDIA.Unload();
+                    }
+                    catch (Exception ex)
+                    {
+                        if (LogManager.IsDebugEnabled) LogManager.Debug($"NVIDIA.Unload failed during InitializeNvAPI: {ex.Message}", "NvidiaGpu");
+                    }
+                    _nvapiInitialized = false;
+                }
+
+                if (_nvmlInitialized)
+                {
+                    try
+                    {
+                        NativeNvml.Shutdown();
+                    }
+                    catch (Exception ex)
+                    {
+                        if (LogManager.IsDebugEnabled) LogManager.Debug($"NativeNvml.Shutdown failed during InitializeNvAPI: {ex.Message}", "NvidiaGpu");
+                    }
+                    _nvmlInitialized = false;
+                }
+
+                // Initialize NvAPI for Overclocking / Whisper
+                InvalidateWhisperDelegate();
+                NVIDIA.Initialize();
+                _nvapiInitialized = true;
+                _internalGpu = GetInternalDiscreteGpu();
+
+                // Initialize NVML for Telemetry only when requested
+                if (initializeNvml && NativeNvml.Init() == NvmlReturn.Success)
+                {
+                    _nvmlInitialized = true;
+                    // Grab the handle for the primary GPU (index 0).
+                    // Must check return: failed out-param may hold garbage and AV native calls.
+                    if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
+                        _nvmlDeviceHandle = IntPtr.Zero;
+
+                    // Fetch architecture to set the correct memory divisor for GDDR7 (Blackwell+)
+                    if (_nvmlDeviceHandle != IntPtr.Zero &&
+                        NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
+                        NvmlReturn.Success)
+                    {
+                        _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
+                        _cachedArchName = arch.ToString();
+                    }
                 }
             }
-        }
-        catch
-        {
-            _internalGpu = null;
-            _nvmlDeviceHandle = IntPtr.Zero;
+            catch (Exception ex)
+            {
+                if (LogManager.IsDebugEnabled) LogManager.Debug($"InitializeNvAPI failed: {ex.Message}", "NvidiaGpu");
+                _internalGpu = null;
+                _nvmlDeviceHandle = IntPtr.Zero;
+                _nvapiInitialized = false;
+                _nvmlInitialized = false;
+            }
         }
     }
 
@@ -391,17 +429,21 @@ public partial class NvidiaGpuManager : IDisposable
             // Now that we know it is awake, initialize the handle if it's missing.
             if (_nvmlDeviceHandle == IntPtr.Zero)
             {
-                if (NativeNvml.Init() == NvmlReturn.Success)
+                lock (_driverLock)
                 {
-                    if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
-                        _nvmlDeviceHandle = IntPtr.Zero;
-                    if (_nvmlDeviceHandle != IntPtr.Zero &&
-                        NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
-                        NvmlReturn.Success)
+                    if (_nvmlDeviceHandle == IntPtr.Zero && NativeNvml.Init() == NvmlReturn.Success)
                     {
-                        _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
-                        _cachedArchName = arch.ToString();
-                        t.Architecture = _cachedArchName;
+                        _nvmlInitialized = true;
+                        if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
+                            _nvmlDeviceHandle = IntPtr.Zero;
+                        if (_nvmlDeviceHandle != IntPtr.Zero &&
+                            NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
+                            NvmlReturn.Success)
+                        {
+                            _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
+                            _cachedArchName = arch.ToString();
+                            t.Architecture = _cachedArchName;
+                        }
                     }
                 }
             }
