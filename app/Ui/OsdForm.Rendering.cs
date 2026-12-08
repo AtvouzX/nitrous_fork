@@ -11,6 +11,7 @@ public partial class OsdForm
 {
     private void RenderScene()
     {
+        SceneRenderCountForTesting++;
         using var g = Graphics.FromImage(_layerBitmap!);
         DrawScene(g, this.Width, this.Height);
     }
@@ -386,7 +387,7 @@ public partial class OsdForm
         path.AddBezier(basePoint,
             new PointF(x + 0.10f * w, y + 0.70f * h),
             new PointF(x + 0.25f * w, y + 0.55f * h),
-            new PointF(x + 0.34f * w, y + 0.38f));
+            new PointF(x + 0.34f * w, y + 0.38f * h));
         path.AddBezier(path.GetLastPoint(),
             new PointF(x + 0.40f * w, y + 0.25f * h),
             new PointF(x + 0.52f * w, y + 0.16f * h),

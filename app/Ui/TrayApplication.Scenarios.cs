@@ -314,23 +314,27 @@ public partial class TrayApplication : ApplicationContext
 
             ScenarioStore.SetActiveId(profile.Id);
             _lastScenarioActiveId = profile.Id;
+            var previousMode = (PowerProfile)SettingsManager.GetInt("LastPowerMode", (int)PowerProfile.Performance);
             // Capture before write-through overwrites the saved timeout value.
             bool previousTimeout = AcerWmiManager.GetBacklightTimeout();
             ScenarioStore.WriteThroughLegacy(profile, plan.EffectiveMode, onAc);
 
             await AcerWmiManager.ApplyPowerProfileAsync(plan.EffectiveMode).ConfigureAwait(false);
 
-            switch (plan.FanAction)
+            if (AcerWmiManager.IsFanControlAllowed())
             {
-                case ScenarioFanAction.FixedSpeeds:
-                    await AcerWmiManager.SetFansAsync(FanProfile.Medium, plan.CustomFanSpeedCpu, plan.CustomFanSpeedGpu).ConfigureAwait(false);
-                    break;
-                case ScenarioFanAction.PresetMode:
-                    await AcerWmiManager.SetFansAsync(plan.FanMode).ConfigureAwait(false);
-                    break;
-                case ScenarioFanAction.Curve:
-                    // ThermalEngine owns curve fans per tick via LastFanMode/ActiveFanCurvePreset keys.
-                    break;
+                switch (plan.FanAction)
+                {
+                    case ScenarioFanAction.FixedSpeeds:
+                        await AcerWmiManager.SetFansAsync(FanProfile.Medium, plan.CustomFanSpeedCpu, plan.CustomFanSpeedGpu).ConfigureAwait(false);
+                        break;
+                    case ScenarioFanAction.PresetMode:
+                        await AcerWmiManager.SetFansAsync(plan.FanMode).ConfigureAwait(false);
+                        break;
+                    case ScenarioFanAction.Curve:
+                        // ThermalEngine owns curve fans per tick via LastFanMode/ActiveFanCurvePreset keys.
+                        break;
+                }
             }
 
             if (SettingsManager.Get("ManageCpuPower", 0) == 1)
@@ -346,7 +350,14 @@ public partial class TrayApplication : ApplicationContext
             if (changed)
             {
                 LogManager.Info($"Scenario applied: {profile.Name} ({reason}), mode {plan.EffectiveMode}", "Scenario");
-                if (reason != "Boot" && reason != "PowerChange")
+                if (reason == "PowerChange")
+                {
+                    if (plan.EffectiveMode != previousMode)
+                    {
+                        TriggerProfileOsd(plan.EffectiveMode);
+                    }
+                }
+                else if (reason != "Boot")
                 {
                     TriggerScenarioOsd(profile, plan.EffectiveMode);
                 }

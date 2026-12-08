@@ -67,6 +67,9 @@ public partial class OsdForm : Form
 
     // Steady-state layer alpha; only the fade-out animation lowers it.
     private byte _fadeAlpha = 255;
+    private bool _layerDirty = true;
+
+    internal int SceneRenderCountForTesting { get; private set; }
 
     private readonly Font _titleFont;
     private readonly Font _subtitleFont;
@@ -190,6 +193,7 @@ public partial class OsdForm : Form
     {
         _payload = payload;
         _fadeAlpha = 255;
+        _layerDirty = true;
 
         if (this.IsHandleCreated)
         {
@@ -294,6 +298,7 @@ public partial class OsdForm : Form
 
         _layerBitmap?.Dispose();
         _layerBitmap = null;
+        _layerDirty = true;
     }
 
     /// <summary>
@@ -368,7 +373,14 @@ public partial class OsdForm : Form
             // PArgb: UpdateLayeredWindow expects premultiplied alpha; plain Argb lets
             // dark RGB leak through low-alpha pixels and the faded side looks dark.
             _layerBitmap = new Bitmap(this.Width, this.Height, PixelFormat.Format32bppPArgb);
+            _layerDirty = true;
         }
+    }
+
+    internal void PushFadeStepForTesting(byte alpha)
+    {
+        _fadeAlpha = alpha;
+        PushLayered();
     }
 
     private void PushLayered()
@@ -377,7 +389,11 @@ public partial class OsdForm : Form
         if (this.Width <= 0 || this.Height <= 0) return;
 
         EnsureLayerBitmap();
-        RenderScene();
+        if (_layerDirty)
+        {
+            RenderScene();
+            _layerDirty = false;
+        }
 
         var topLeft = new User32.POINT { X = this.Left, Y = this.Top };
         var size = new User32.SIZE { cx = this.Width, cy = this.Height };
