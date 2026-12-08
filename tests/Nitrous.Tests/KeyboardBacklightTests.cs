@@ -608,4 +608,32 @@ public class KeyboardBacklightTests : IDisposable
         // HKLM\SOFTWARE\OEM\AcerAgentService BK_Hotkey_Number at runtime).
         Assert.Equal(KeyboardBacklightCodec.DefaultBkHotkeyNumber, BacklightHotkeyWatcher.BacklightHotkeyNumber);
     }
+
+    [Fact]
+    public void OnHardwareBacklightHotkey_WhenArmedOffPending_AdvancesFromPreviousLitLevel()
+    {
+        int origLevel = SettingsManager.GetInt("KeyboardBacklightLevel", (int)KeyboardBacklightLevel.Level2);
+        int origPrev = SettingsManager.GetInt(AcerWmiManager.BacklightPreviousLevelKey, (int)KeyboardBacklightLevel.Level2);
+        try
+        {
+            bool wmiWritten = false;
+            AcerWmiManager.SetWmiInvokeForTesting((_, _, _) => { wmiWritten = true; return true; });
+            AcerWmiManager.SetWmiBufferInvokeForTesting((_, _, _) => { wmiWritten = true; return true; });
+
+            SettingsManager.Save("KeyboardBacklightLevel", (int)KeyboardBacklightLevel.Off);
+            SettingsManager.Save(AcerWmiManager.BacklightPreviousLevelKey, (int)KeyboardBacklightLevel.Level1);
+            AcerWmiManager.SetBacklightOffPendingForTesting(true);
+
+            AcerWmiManager.OnHardwareBacklightHotkey();
+
+            Assert.False(wmiWritten);
+            Assert.False(AcerWmiManager.IsBacklightOffPending());
+            Assert.Equal((int)KeyboardBacklightLevel.Level2, SettingsManager.GetInt("KeyboardBacklightLevel", -1));
+        }
+        finally
+        {
+            SettingsManager.Save("KeyboardBacklightLevel", origLevel);
+            SettingsManager.Save(AcerWmiManager.BacklightPreviousLevelKey, origPrev);
+        }
+    }
 }

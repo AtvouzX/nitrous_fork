@@ -75,4 +75,31 @@ public class TrayScenarioApplyPlanTests
         Assert.Equal(ScenarioFanAction.Curve, plan.FanAction);
         Assert.Equal(FanProfile.Medium, plan.FanMode);
     }
+
+    [Fact]
+    public void SuppressPendingForegroundForManualApply_ClearsPendingAndSuppressesExe()
+    {
+        Exception? ex = null;
+        var thread = new System.Threading.Thread(() =>
+        {
+            try
+            {
+                using var tray = new TrayApplication();
+                tray.SeedPendingForegroundForTesting("game.exe", "notepad.exe");
+                tray.SuppressPendingForegroundForManualApply();
+
+                Assert.Null(tray.PendingForegroundExeForTesting);
+                Assert.Equal("game.exe", tray.SuppressedForegroundExeForTesting);
+            }
+            catch (Exception e)
+            {
+                ex = e;
+            }
+        });
+        thread.SetApartmentState(System.Threading.ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        if (ex != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex).Throw();
+    }
 }

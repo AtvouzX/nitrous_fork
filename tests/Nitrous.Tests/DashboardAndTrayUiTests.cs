@@ -256,32 +256,45 @@ public class DashboardAndTrayUiTests
     [Fact]
     public void DashboardViewModel_FanViewsAndPercentage_ToggleVisibilityAndFormatCorrectly()
     {
-        RunInSta(() =>
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origExpert = SettingsManager.Get("ExpertMode", 0);
+        try
         {
-            var vm = new DashboardViewModel();
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("ExpertMode", 0);
 
-            // When in Auto or Max: Read View should be Visible, Write View should be Collapsed
-            vm.IsCustomFanEnabled = false;
-            Assert.Equal(System.Windows.Visibility.Visible, vm.FanReadViewVisibility);
-            Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanWriteViewVisibility);
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
 
-            // When Custom fan enabled with curve: Read view should still be Visible
-            vm.IsCustomFanEnabled = true;
-            vm.IsCurveModeEnabled = true;
-            Assert.Equal(System.Windows.Visibility.Visible, vm.FanReadViewVisibility);
-            Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanWriteViewVisibility);
+                // When in Auto or Max: Read View should be Visible, Write View should be Collapsed
+                vm.IsCustomFanEnabled = false;
+                Assert.Equal(System.Windows.Visibility.Visible, vm.FanReadViewVisibility);
+                Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanWriteViewVisibility);
 
-            // When Custom fan enabled with fixed sliders: Write view should be Visible
-            vm.IsCurveModeEnabled = false;
-            Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanReadViewVisibility);
-            Assert.Equal(System.Windows.Visibility.Visible, vm.FanWriteViewVisibility);
+                // When Custom fan enabled with curve: Read view should still be Visible
+                vm.IsCustomFanEnabled = true;
+                vm.IsCurveModeEnabled = true;
+                Assert.Equal(System.Windows.Visibility.Visible, vm.FanReadViewVisibility);
+                Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanWriteViewVisibility);
 
-            // Fan percentage format strings
-            vm.CpuFanPercentage = 65;
-            vm.GpuFanPercentage = 70;
-            Assert.Equal("65%", vm.CpuFanPctText);
-            Assert.Equal("70%", vm.GpuFanPctText);
-        });
+                // When Custom fan enabled with fixed sliders: Write view should be Visible
+                vm.IsCurveModeEnabled = false;
+                Assert.Equal(System.Windows.Visibility.Collapsed, vm.FanReadViewVisibility);
+                Assert.Equal(System.Windows.Visibility.Visible, vm.FanWriteViewVisibility);
+
+                // Fan percentage format strings
+                vm.CpuFanPercentage = 65;
+                vm.GpuFanPercentage = 70;
+                Assert.Equal("65%", vm.CpuFanPctText);
+                Assert.Equal("70%", vm.GpuFanPctText);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save("ExpertMode", origExpert);
+        }
     }
 
     [Fact]
@@ -1293,31 +1306,44 @@ public class DashboardAndTrayUiTests
     [Fact]
     public void TrayApplication_ContextMenu_ContainsAllExpectedMenuItems()
     {
-        RunInSta(() =>
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origExpert = SettingsManager.Get("ExpertMode", 0);
+        try
         {
-            using var tray = new TrayApplication();
-            var menu = tray.ContextMenu;
-            Assert.NotNull(menu);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("ExpertMode", 0);
 
-            // 1. "Open Nitrous" (First item, bold font)
-            var openItem = menu.Items[0] as ToolStripMenuItem;
-            Assert.NotNull(openItem);
-            Assert.Equal("Open Nitrous", openItem.Text);
-            Assert.True(openItem.Font.Bold, "'Open Nitrous' menu item must use bold font.");
+            RunInSta(() =>
+            {
+                using var tray = new TrayApplication();
+                var menu = tray.ContextMenu;
+                Assert.NotNull(menu);
 
-            // 2. Search for required items by text
-            var itemTexts = menu.Items.OfType<ToolStripItem>()
-                                      .Select(item => item.Text)
-                                      .Where(t => !string.IsNullOrEmpty(t))
-                                      .ToList();
+                // 1. "Open Nitrous" (First item, bold font)
+                var openItem = menu.Items[0] as ToolStripMenuItem;
+                Assert.NotNull(openItem);
+                Assert.Equal("Open Nitrous", openItem.Text);
+                Assert.True(openItem.Font.Bold, "'Open Nitrous' menu item must use bold font.");
 
-            Assert.Contains("Open Nitrous", itemTexts);
-            Assert.Contains("Power Profile", itemTexts);
-            Assert.Contains("Fan Profile", itemTexts);
-            Assert.Contains("Check for Updates...", itemTexts);
-            Assert.Contains("Restart", itemTexts);
-            Assert.Contains("Exit", itemTexts);
-        });
+                // 2. Search for required items by text
+                var itemTexts = menu.Items.OfType<ToolStripItem>()
+                                          .Select(item => item.Text)
+                                          .Where(t => !string.IsNullOrEmpty(t))
+                                          .ToList();
+
+                Assert.Contains("Open Nitrous", itemTexts);
+                Assert.Contains("Power Profile", itemTexts);
+                Assert.Contains("Fan Profile", itemTexts);
+                Assert.Contains("Check for Updates...", itemTexts);
+                Assert.Contains("Restart", itemTexts);
+                Assert.Contains("Exit", itemTexts);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save("ExpertMode", origExpert);
+        }
     }
 
     [Fact]
@@ -1347,25 +1373,38 @@ public class DashboardAndTrayUiTests
     [Fact]
     public void TrayApplication_FanProfileSubmenu_HasValidItemsAndExclusiveCheck()
     {
-        RunInSta(() =>
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origExpert = SettingsManager.Get("ExpertMode", 0);
+        try
         {
-            using var tray = new TrayApplication();
-            var menu = tray.ContextMenu;
-            Assert.NotNull(menu);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save("ExpertMode", 0);
 
-            var fanItem = menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Fan Profile");
-            Assert.NotNull(fanItem);
-            Assert.Equal(3, fanItem.DropDownItems.Count);
+            RunInSta(() =>
+            {
+                using var tray = new TrayApplication();
+                var menu = tray.ContextMenu;
+                Assert.NotNull(menu);
 
-            var dropDownTexts = fanItem.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).ToList();
-            Assert.Contains("Auto", dropDownTexts);
-            Assert.Contains("Max", dropDownTexts);
-            Assert.Contains("Custom", dropDownTexts);
+                var fanItem = menu.Items.OfType<ToolStripMenuItem>().FirstOrDefault(i => i.Text == "Fan Profile");
+                Assert.NotNull(fanItem);
+                Assert.Equal(3, fanItem.DropDownItems.Count);
 
-            // Exactly one fan profile must be checked
-            int checkedCount = fanItem.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked);
-            Assert.Equal(1, checkedCount);
-        });
+                var dropDownTexts = fanItem.DropDownItems.OfType<ToolStripMenuItem>().Select(i => i.Text).ToList();
+                Assert.Contains("Auto", dropDownTexts);
+                Assert.Contains("Max", dropDownTexts);
+                Assert.Contains("Custom", dropDownTexts);
+
+                // Exactly one fan profile must be checked
+                int checkedCount = fanItem.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked);
+                Assert.Equal(1, checkedCount);
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save("ExpertMode", origExpert);
+        }
     }
 
     [Fact]
@@ -2410,5 +2449,75 @@ public class DashboardAndTrayUiTests
                 window.Close();
             }
         });
+    }
+
+    [Fact]
+    public void DashboardViewModel_GpuApplyAndReset_AreMutuallyExclusive()
+    {
+        int origVendor = SettingsManager.GetInt(VendorGpuOcDefaults.ToggleSettingKey, 0);
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origCore = SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", 0);
+        int origMem = SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", 0);
+        string origSrc = SettingsManager.GetString(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), "Stock");
+        int origWhisper = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+
+        using var entered = new System.Threading.ManualResetEventSlim(false);
+        using var release = new System.Threading.ManualResetEventSlim(false);
+        try
+        {
+            NvidiaGpuManager.SetGpuAwakeForTesting(false);
+            NvidiaGpuManager.SetWhisperDelegateForTesting((ref NvidiaGpuManager.NvToppsJpacControl _) =>
+            {
+                entered.Set();
+                release.Wait(2000);
+                return 0;
+            });
+            SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, 0);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", 0);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", 0);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.GpuCoreOffset = 75;
+                vm.GpuMemoryOffset = 150;
+
+                // Start async Reset (blocks inside background Whisper delegate)
+                vm.ResetGpuClocksCommand.Execute(null);
+                Assert.True(entered.Wait(2000));
+                Assert.True(vm.IsGpuTuningBusyForTesting);
+
+                // Concurrent Apply must be rejected while Reset is active
+                vm.GpuCoreOffset = 120;
+                vm.GpuMemoryOffset = 250;
+                vm.ApplyGpuClocksCommand.Execute(null);
+
+                Assert.Equal(0, SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", -1));
+                Assert.Equal(0, SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", -1));
+                Assert.Equal("Clocks Reset to Stock", vm.GpuAlertTitle);
+
+                release.Set();
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                while (vm.IsGpuTuningBusyForTesting && sw.ElapsedMilliseconds < 2000)
+                {
+                    Thread.Sleep(20);
+                }
+                Assert.False(vm.IsGpuTuningBusyForTesting);
+            });
+        }
+        finally
+        {
+            release.Set();
+            NvidiaGpuManager.SetWhisperDelegateForTesting(null);
+            NvidiaGpuManager.SetGpuAwakeForTesting(null);
+            SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, origVendor);
+            SettingsManager.Save("LastPowerMode", origPower);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", origCore);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", origMem);
+            SettingsManager.Save(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), origSrc);
+            if (origWhisper < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origWhisper);
+        }
     }
 }

@@ -65,14 +65,17 @@ public partial class NvidiaGpuManager
     /// Explicit callers only; wake auto-apply gating (AutoApplyGpuClocks
     /// setting) lives at call sites, not here.
     /// </summary>
-    public async Task<int> ApplyProfileOcAsync(PowerProfile profile, bool? isAcOnline = null)
+    public async Task<int> ApplyProfileOcAsync(
+        PowerProfile profile,
+        bool? isAcOnline = null,
+        bool applyClockOffsets = true)
     {
         bool online = isAcOnline ?? IsAcPowerConnected();
         bool wantWhisper = IsWhisperProfile(profile);
 
         // Preserve D3Cold on battery: only drive WhisperMode when enabling it (e.g. Eco/Quiet),
         // when on AC, or when we previously enabled it in this session and must turn it off.
-        if (wantWhisper || online || _lastAppliedWhisperMode == true)
+        if (ShouldSyncWhisperOnProfileChange(wantWhisper, online))
         {
             await Task.Run(() => SetWhisperMode(wantWhisper)).ConfigureAwait(false);
         }
@@ -80,11 +83,16 @@ public partial class NvidiaGpuManager
         if (!online || !IsGpuAwake())
         {
             // If Whisper bound NvAPI/NVML handles while on battery, drop them so D3Cold can resume.
-            if (!online && (_internalGpu != null || _nvmlDeviceHandle != IntPtr.Zero))
+            if (!online && HasBoundDriverState())
             {
                 ResetGpuHandle(preserveWhisperState: true);
             }
             LogManager.Debug($"ApplyProfileOcAsync: dGPU is on battery or asleep; skipping OC for {profile}.", "NvidiaGpu");
+            return 0;
+        }
+
+        if (!applyClockOffsets)
+        {
             return 0;
         }
 

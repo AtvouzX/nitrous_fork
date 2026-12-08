@@ -95,12 +95,19 @@ public partial class TrayApplication : ApplicationContext
                         // Timeout unchecked while Off armed/confirmed: cancel and restore previous level.
                         AcerWmiManager.SetBacklightOffPending(false);
                         _ = AcerWmiManager.CancelBacklightOffAsync();
-                        _backlightWatchdog.Reset();
+                        lock (_backlightLock)
+                        {
+                            _backlightWatchdog.Reset();
+                        }
                     }
                     else
                     {
                         var idleTime = User32.GetIdleTime();
-                        var watchdogAction = _backlightWatchdog.EvaluateTick(timeoutEnabled, userLevel, idleTime, offPending);
+                        WatchdogAction watchdogAction;
+                        lock (_backlightLock)
+                        {
+                            watchdogAction = _backlightWatchdog.EvaluateTick(timeoutEnabled, userLevel, idleTime, offPending);
+                        }
                         if (watchdogAction == WatchdogAction.DimToOff)
                         {
                             if (offPending)
@@ -204,6 +211,11 @@ public partial class TrayApplication : ApplicationContext
                             var tickSpan = TimeSpan.FromSeconds(2);
                             var now = DateTime.UtcNow;
 
+                            var cpuRampSnapshot = _cpuRamp.Snapshot();
+                            var gpuRampSnapshot = _gpuRamp.Snapshot();
+                            int prevCpuDownstepHold = _cpuDownstepHoldTicks;
+                            int prevGpuDownstepHold = _gpuDownstepHoldTicks;
+
                             int appliedCpuSpeed = _lastAppliedCpuSpeed;
                             if (_lastAppliedCpuSpeed == -1 || targetCpuSpeed >= _lastAppliedCpuSpeed)
                             {
@@ -241,6 +253,13 @@ public partial class TrayApplication : ApplicationContext
                                 {
                                     _lastAppliedCpuSpeed = appliedCpuSpeed;
                                     _lastAppliedGpuSpeed = appliedGpuSpeed;
+                                }
+                                else
+                                {
+                                    _cpuRamp.Restore(cpuRampSnapshot);
+                                    _gpuRamp.Restore(gpuRampSnapshot);
+                                    _cpuDownstepHoldTicks = prevCpuDownstepHold;
+                                    _gpuDownstepHoldTicks = prevGpuDownstepHold;
                                 }
                             }
                         }

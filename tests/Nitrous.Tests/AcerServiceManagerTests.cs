@@ -425,4 +425,28 @@ public class AcerServiceManagerTests
             RestoreOriginalStartTypesSetting(prior);
         }
     }
+
+    [Fact]
+    public void StopAndDisableCore_WhenStopWaitTimesOut_StillReturnsTrueSoStartTypeIsSaved()
+    {
+        bool stoppedCalled = false;
+        bool result = AcerServiceManager.StopAndDisableCore(
+            disableStartType: () => true,
+            needsStop: () => true,
+            stopService: () => stoppedCalled = true,
+            waitForStop: () => throw new System.ServiceProcess.TimeoutException("slow service"),
+            serviceName: "TestSlowService");
+
+        Assert.True(stoppedCalled);
+        Assert.True(result);
+
+        bool failedDisable = AcerServiceManager.StopAndDisableCore(
+            disableStartType: () => false,
+            needsStop: () => true,
+            stopService: () => throw new InvalidOperationException("should not stop"),
+            waitForStop: () => { },
+            serviceName: "TestFailDisable");
+
+        Assert.False(failedDisable);
+    }
 }

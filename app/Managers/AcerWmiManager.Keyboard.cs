@@ -219,6 +219,15 @@ public static partial class AcerWmiManager
     public static void OnHardwareBacklightHotkey()
     {
         var current = GetBacklightLevel() ?? KeyboardBacklightLevel.Level2;
+        if (current == KeyboardBacklightLevel.Off && IsBacklightOffPending())
+        {
+            int prev = SettingsManager.GetInt(BacklightPreviousLevelKey, (int)KeyboardBacklightLevel.Off);
+            if (Enum.IsDefined(typeof(KeyboardBacklightLevel), prev) &&
+                (KeyboardBacklightLevel)prev != KeyboardBacklightLevel.Off)
+            {
+                current = (KeyboardBacklightLevel)prev;
+            }
+        }
         var next = Helpers.BacklightHotkeyWatcher.AdvanceCycleLevel(current);
         LogManager.Info($"Hardware backlight hotkey: tracking {current} -> {next}", "AcerWmi");
         SettingsManager.Save(BacklightOffPendingKey, false);

@@ -233,4 +233,26 @@ public class WhisperModeTests : IDisposable
             else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
         }
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ApplyProfileOcAsync_BatteryTeardown_ClearsNvApiEvenWhenInternalGpuNull()
+    {
+        int origState = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+        try
+        {
+            NvidiaGpuManager.SetGpuAwakeForTesting(false);
+            using var manager = new NvidiaGpuManager();
+            manager.SimulateInitializedNvApiForTesting();
+            Assert.True(manager.HasBoundDriverState());
+
+            await manager.ApplyProfileOcAsync(PowerProfile.Balanced, isAcOnline: false);
+
+            Assert.False(manager.HasBoundDriverState());
+        }
+        finally
+        {
+            if (origState < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
+        }
+    }
 }

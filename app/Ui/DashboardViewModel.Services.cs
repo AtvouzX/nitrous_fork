@@ -29,6 +29,7 @@ public partial class DashboardViewModel
     internal const string LockKeyOsdSettingKey = "LockKeyOsdEnabled";
 
     private bool _isOperatingServices;
+    private int _serviceRefreshGeneration;
     private bool _lockKeyOsdEnabled;
     private AcerServicePromptKind _activeServicePrompt;
     private AcerServicePromptOwner _activeServicePromptOwner;
@@ -543,6 +544,7 @@ public partial class DashboardViewModel
 
     public async Task RefreshAcerServicesAsync()
     {
+        int generation = System.Threading.Interlocked.Increment(ref _serviceRefreshGeneration);
         var summary = await Task.Run(AcerServiceManager.GetServiceSummary);
 
         var dispatcher = Application.Current?.Dispatcher;
@@ -553,22 +555,23 @@ public partial class DashboardViewModel
         {
             if (dispatcher.CheckAccess())
             {
-                ApplyAcerServiceSummary(summary);
+                ApplyAcerServiceSummary(summary, generation);
             }
             else
             {
-                await dispatcher.InvokeAsync(() => ApplyAcerServiceSummary(summary));
+                await dispatcher.InvokeAsync(() => ApplyAcerServiceSummary(summary, generation));
             }
         }
         else
         {
-            ApplyAcerServiceSummary(summary);
+            ApplyAcerServiceSummary(summary, generation);
         }
     }
 
-    internal void ApplyAcerServiceSummary(AcerServiceSummary summary)
+    internal void ApplyAcerServiceSummary(AcerServiceSummary summary, int? generation = null)
     {
         if (_disposed) return;
+        if (generation.HasValue && generation.Value != System.Threading.Volatile.Read(ref _serviceRefreshGeneration)) return;
 
         string? prevSelectedName = SelectedAcerService?.ServiceName;
 

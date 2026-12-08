@@ -103,6 +103,7 @@ public partial class TrayApplication
                     () => Program.WaitForHardwareSupport(maxAttempts: 10, retryDelayMs: 1000),
                     onSupported: () =>
                     {
+                        _hardwareBootReady = true;
                         try
                         {
                             if (Volatile.Read(ref _cleanedUp) == 0 && !token.IsCancellationRequested)
@@ -140,13 +141,6 @@ public partial class TrayApplication
                 else
                 {
                     ApplyPowerSettings(true);
-
-                    if (ShouldApplyBootOc(isOnline))
-                    {
-                        var bootProfile = AcerWmiManager.ResolvePowerProfileRequest(
-                            (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance));
-                        await EnsureGpuManager().ApplyProfileOcAsync(bootProfile, isOnline);
-                    }
                 }
 
                 LogManager.Info(

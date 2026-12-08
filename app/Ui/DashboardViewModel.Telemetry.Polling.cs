@@ -219,7 +219,7 @@ public partial class DashboardViewModel
                             _isGpuUiAsleep = true;
                             ClearDeepTelemetryUI();
                             GpuGraphOpacity = 0.3;
-                            GpuUsageText = "SLEEP";
+                            GpuUsageText = "Sleep";
                             _gpuHistory.Add(new TelemetryPoint { Timestamp = now, Temp = 0, Usage = 0 });
                         }
 

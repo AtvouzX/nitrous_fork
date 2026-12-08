@@ -12,6 +12,13 @@ public static class UpdateManager
     public static readonly string CachedCmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
     internal const string LastUpdateCheckUtcKey = "LastUpdateCheckUtc";
     internal static readonly TimeSpan SilentCheckMinInterval = TimeSpan.FromHours(24);
+    private static int _updateCheckInFlight;
+
+    internal static bool TryBeginUpdateCheck() =>
+        System.Threading.Interlocked.CompareExchange(ref _updateCheckInFlight, 1, 0) == 0;
+
+    internal static void EndUpdateCheck() =>
+        System.Threading.Interlocked.Exchange(ref _updateCheckInFlight, 0);
 
     public static bool ShouldRunSilentUpdateCheck(DateTime utcNow, long lastCheckTicks)
     {
@@ -41,6 +48,12 @@ public static class UpdateManager
 
     public static async Task CheckForUpdatesAsync(bool silent, Action exitCallback)
     {
+        if (!TryBeginUpdateCheck())
+        {
+            LogManager.Debug("Update check already in progress; skipping duplicate request.", "Update");
+            return;
+        }
+
         try
         {
             LogManager.Info("Checking for Nitrous updates via GitHub API...", "Update");
@@ -85,6 +98,10 @@ public static class UpdateManager
             if (!silent)
                 MessageBox.Show($"Update check failed: {ex.Message}", "Error", MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            EndUpdateCheck();
         }
     }
 

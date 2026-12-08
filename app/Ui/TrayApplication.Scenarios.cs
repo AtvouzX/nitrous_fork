@@ -145,9 +145,10 @@ public partial class TrayApplication : ApplicationContext
     {
         try
         {
+            if (!_hardwareBootReady) return;
             if (!ScenarioStore.IsEnabled)
             {
-                ClearSyncState();
+                _ = ClearSyncStateSerializedAsync();
                 return;
             }
 
@@ -165,15 +166,55 @@ public partial class TrayApplication : ApplicationContext
         }
     }
 
+    private async Task ClearSyncStateSerializedAsync()
+    {
+        if (Volatile.Read(ref _cleanedUp) != 0) return;
+        bool acquired = false;
+        try
+        {
+            await _scenarioApplyGate.WaitAsync(_engineCts.Token).ConfigureAwait(false);
+            acquired = true;
+            if (Volatile.Read(ref _cleanedUp) != 0 || ScenarioStore.IsEnabled) return;
+            ClearSyncState();
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException ex)
+        {
+            LogManager.Debug($"Scenario clear sync aborted after dispose: {ex.Message}", "Scenario");
+        }
+        finally
+        {
+            if (acquired)
+            {
+                try { _scenarioApplyGate.Release(); }
+                catch (ObjectDisposedException ex)
+                {
+                    LogManager.Debug($"Scenario apply gate already disposed on release: {ex.Message}", "Scenario");
+                }
+            }
+        }
+    }
+
     /// <summary>Keyboard slice of a Scenario: timeout + RGB effect/zone colors. Tray only.</summary>
     private void ApplyScenarioKeyboard(ScenarioProfile profile, bool previousTimeout)
     {
         try
         {
-            if (previousTimeout != profile.BacklightTimeout)
+            bool shouldWriteTimeout = false;
+            lock (_backlightLock)
             {
-                // Update baseline first so the settings-sync path does not re-apply.
-                _lastSyncedBacklightTimeout = profile.BacklightTimeout;
+                if (previousTimeout != profile.BacklightTimeout)
+                {
+                    // Update baseline first so the settings-sync path does not re-apply.
+                    _lastSyncedBacklightTimeout = profile.BacklightTimeout;
+                    shouldWriteTimeout = true;
+                }
+            }
+
+            if (shouldWriteTimeout)
+            {
                 _ = AcerWmiManager.SetBacklightTimeoutAsync(profile.BacklightTimeout);
             }
 
@@ -260,10 +301,7 @@ public partial class TrayApplication : ApplicationContext
             {
                 // Manual apply wins over App Sync; stop holding the sync profile.
                 ClearSyncState();
-                lock (_syncStateLock)
-                {
-                    _suppressedForegroundExe = _lastForegroundExe;
-                }
+                SuppressPendingForegroundForManualApply();
             }
 
             var (onAc, batteryPercent) = AcerWmiManager.GetPowerState();

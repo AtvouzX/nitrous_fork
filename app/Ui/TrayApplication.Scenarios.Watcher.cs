@@ -363,6 +363,42 @@ public partial class TrayApplication
         }
     }
 
+    internal void SuppressPendingForegroundForManualApply()
+    {
+        lock (_syncStateLock)
+        {
+            _suppressedForegroundExe = _pendingForegroundExe ?? _lastForegroundExe;
+            _pendingForegroundExe = null;
+            try
+            {
+                _scenarioDebounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException ex)
+            {
+                LogManager.Debug($"Scenario debounce timer disposed during manual suppress: {ex.Message}", "AppSync");
+            }
+        }
+    }
+
+    internal void SeedPendingForegroundForTesting(string pendingExe, string? lastExe = null)
+    {
+        lock (_syncStateLock)
+        {
+            _pendingForegroundExe = pendingExe;
+            _lastForegroundExe = lastExe;
+        }
+    }
+
+    internal string? SuppressedForegroundExeForTesting
+    {
+        get { lock (_syncStateLock) return _suppressedForegroundExe; }
+    }
+
+    internal string? PendingForegroundExeForTesting
+    {
+        get { lock (_syncStateLock) return _pendingForegroundExe; }
+    }
+
     internal void ClearSyncState()
     {
         ClearProcessWatches();

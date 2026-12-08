@@ -108,4 +108,25 @@ public class FanRampTests
     {
         Assert.Equal(expectedRate, FanRamp.PerSecondFor(setting));
     }
+
+    [Fact]
+    public void SnapshotAndRestore_RevertsAppliedAndHoldState_OnFailedWrite()
+    {
+        var ramp = new FanRampState();
+        var start = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var tick = TimeSpan.FromSeconds(2);
+        var hold = TimeSpan.FromSeconds(3);
+
+        ramp.Next(80, 60, 10, tick, hold, start);
+        // Prime dwell timer on first below-target reading
+        ramp.Next(30, 50, 10, tick, hold, start + TimeSpan.FromSeconds(2));
+        var snap = ramp.Snapshot();
+
+        // Next tick past hold whose WMI write fails
+        int failedTarget = ramp.Next(30, 50, 10, tick, hold, start + TimeSpan.FromSeconds(6));
+        Assert.Equal(60, failedTarget);
+
+        ramp.Restore(snap);
+        Assert.Equal(80, ramp.Applied);
+    }
 }

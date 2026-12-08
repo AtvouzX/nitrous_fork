@@ -2,6 +2,8 @@ using System;
 
 namespace Nitrous.Helpers;
 
+public readonly record struct FanRampSnapshot(int Applied, DateTime? BelowSince);
+
 /// <summary>
 /// Asymmetric fan slew: temperature rise is applied immediately, descent is rate-limited.
 /// Prevents audible revving during short burst loads.
@@ -12,6 +14,14 @@ public sealed class FanRampState
     private DateTime? _belowSince;
 
     public int Applied => _applied;
+
+    public FanRampSnapshot Snapshot() => new(_applied, _belowSince);
+
+    public void Restore(FanRampSnapshot snapshot)
+    {
+        _applied = snapshot.Applied;
+        _belowSince = snapshot.BelowSince;
+    }
 
     public void Reset()
     {

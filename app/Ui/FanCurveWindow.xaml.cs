@@ -247,6 +247,7 @@ public partial class FanCurveWindow : Window
     private void TogUseCustomPreset_Checked(object sender, RoutedEventArgs e)
     {
         if (_isLoadingUi || !this.IsLoaded) return;
+        CancelRename();
         ProfileSelectorContainer.IsEnabled = false;
         PresetViewPanel.IsEnabled = true;
 
@@ -266,6 +267,7 @@ public partial class FanCurveWindow : Window
     private void TogUseCustomPreset_Unchecked(object sender, RoutedEventArgs e)
     {
         if (_isLoadingUi || !this.IsLoaded) return;
+        CancelRename();
         ProfileSelectorContainer.IsEnabled = true;
         PresetViewPanel.IsEnabled = false;
 
@@ -282,6 +284,7 @@ public partial class FanCurveWindow : Window
     private void PresetCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_isLoadingUi || !this.IsLoaded || PresetCombo.SelectedItem == null || TogUseCustomPreset.IsChecked == false) return;
+        CancelRename();
 
         if (_editingPreset != "Auto")
         {

@@ -480,6 +480,58 @@ public class NvidiaGpuManagerTests
             NvidiaGpuManager.SetGpuAwakeForTesting(null);
         }
     }
+
+    [Fact]
+    public void RollbackPartialInit_UnloadsInitializedDriversAndClearsFlags()
+    {
+        bool nvapiInit = true;
+        bool nvmlInit = true;
+        int nvapiUnloads = 0;
+        int nvmlShutdowns = 0;
+
+        NvidiaGpuManager.RollbackPartialInit(
+            ref nvapiInit,
+            ref nvmlInit,
+            () => nvapiUnloads++,
+            () => nvmlShutdowns++);
+
+        Assert.False(nvapiInit);
+        Assert.False(nvmlInit);
+        Assert.Equal(1, nvapiUnloads);
+        Assert.Equal(1, nvmlShutdowns);
+    }
+
+    [Fact]
+    public async Task ApplyProfileOcAsync_WhenApplyClockOffsetsFalse_SkipsOcWhileSyncingWhisper()
+    {
+        int origState = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
+        var whisperCalls = new List<(uint ControlType, int Value)>();
+        NvidiaGpuManager.SetWhisperDelegateForTesting((ref NvidiaGpuManager.NvToppsJpacControl ctl) =>
+        {
+            whisperCalls.Add((ctl.ControlType, ctl.Value));
+            return 0;
+        });
+        NvidiaGpuManager.SetGpuAwakeForTesting(true);
+        try
+        {
+            using var manager = new NvidiaGpuManager();
+            int result = await manager.ApplyProfileOcAsync(
+                Nitrous.Enums.PowerProfile.Performance,
+                isAcOnline: true,
+                applyClockOffsets: false);
+
+            Assert.Equal(0, result);
+            Assert.Single(whisperCalls);
+            Assert.Equal((0u, 0), whisperCalls[0]);
+        }
+        finally
+        {
+            NvidiaGpuManager.SetWhisperDelegateForTesting(null);
+            NvidiaGpuManager.SetGpuAwakeForTesting(null);
+            if (origState < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
+            else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origState);
+        }
+    }
 }
 
 

@@ -92,6 +92,7 @@ public static class AcerServiceManager
 
     private static readonly IAcerServiceBackend DefaultBackend = new WindowsAcerServiceBackend();
     private static volatile IAcerServiceBackend _backend = DefaultBackend;
+    private static readonly object _serviceOpLock = new();
 
     internal static void SetBackendForTesting(IAcerServiceBackend? backend)
     {
@@ -232,27 +233,30 @@ public static class AcerServiceManager
 
         await Task.Run(() =>
         {
-            try
+            lock (_serviceOpLock)
             {
-                var snapshots = _backend.GetTargetServiceSnapshots();
-                var match = snapshots.FirstOrDefault(s =>
-                    string.Equals(s.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
-
-                var savedStartTypes = LoadOriginalStartTypes();
-                bool modified = false;
-                if (!string.IsNullOrEmpty(match.ServiceName))
+                try
                 {
-                    modified = RecordOriginalStartTypeIfUnset(match.ServiceName, match.StartType, savedStartTypes);
-                }
+                    var snapshots = _backend.GetTargetServiceSnapshots();
+                    var match = snapshots.FirstOrDefault(s =>
+                        string.Equals(s.ServiceName, serviceName, StringComparison.OrdinalIgnoreCase));
 
-                if (_backend.StopAndDisable(serviceName) && modified)
-                {
-                    SaveOriginalStartTypes(savedStartTypes);
+                    var savedStartTypes = LoadOriginalStartTypes();
+                    bool modified = false;
+                    if (!string.IsNullOrEmpty(match.ServiceName))
+                    {
+                        modified = RecordOriginalStartTypeIfUnset(match.ServiceName, match.StartType, savedStartTypes);
+                    }
+
+                    if (_backend.StopAndDisable(serviceName) && modified)
+                    {
+                        SaveOriginalStartTypes(savedStartTypes);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to stop/disable service '{serviceName}': {ex.Message}", "AcerService");
+                catch (Exception ex)
+                {
+                    LogManager.Warn($"Failed to stop/disable service '{serviceName}': {ex.Message}", "AcerService");
+                }
             }
         });
     }
@@ -263,18 +267,21 @@ public static class AcerServiceManager
 
         await Task.Run(() =>
         {
-            try
+            lock (_serviceOpLock)
             {
-                var savedStartTypes = LoadOriginalStartTypes();
-                uint restoreStartType = ResolveRestoreStartType(serviceName, savedStartTypes);
-                if (_backend.RestoreAndStart(serviceName, restoreStartType) && savedStartTypes.Remove(serviceName))
+                try
                 {
-                    SaveOriginalStartTypes(savedStartTypes);
+                    var savedStartTypes = LoadOriginalStartTypes();
+                    uint restoreStartType = ResolveRestoreStartType(serviceName, savedStartTypes);
+                    if (_backend.RestoreAndStart(serviceName, restoreStartType) && savedStartTypes.Remove(serviceName))
+                    {
+                        SaveOriginalStartTypes(savedStartTypes);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                LogManager.Warn($"Failed to restore/start service '{serviceName}': {ex.Message}", "AcerService");
+                catch (Exception ex)
+                {
+                    LogManager.Warn($"Failed to restore/start service '{serviceName}': {ex.Message}", "AcerService");
+                }
             }
         });
     }
@@ -291,78 +298,84 @@ public static class AcerServiceManager
 
     private static bool RestoreAndStartFiltered(Func<string, bool> predicate)
     {
-        try
+        lock (_serviceOpLock)
         {
-            var snapshots = _backend.GetTargetServiceSnapshots();
-            var savedStartTypes = LoadOriginalStartTypes();
-            bool modified = false;
-            bool anySuccess = false;
-
-            foreach (var snap in snapshots)
+            try
             {
-                if (!predicate(snap.ServiceName)) continue;
+                var snapshots = _backend.GetTargetServiceSnapshots();
+                var savedStartTypes = LoadOriginalStartTypes();
+                bool modified = false;
+                bool anySuccess = false;
 
-                uint restoreStartType = ResolveRestoreStartType(snap.ServiceName, savedStartTypes);
-                if (_backend.RestoreAndStart(snap.ServiceName, restoreStartType))
+                foreach (var snap in snapshots)
                 {
-                    anySuccess = true;
-                    if (savedStartTypes.Remove(snap.ServiceName))
+                    if (!predicate(snap.ServiceName)) continue;
+
+                    uint restoreStartType = ResolveRestoreStartType(snap.ServiceName, savedStartTypes);
+                    if (_backend.RestoreAndStart(snap.ServiceName, restoreStartType))
                     {
-                        modified = true;
+                        anySuccess = true;
+                        if (savedStartTypes.Remove(snap.ServiceName))
+                        {
+                            modified = true;
+                        }
                     }
                 }
-            }
 
-            if (modified)
+                if (modified)
+                {
+                    SaveOriginalStartTypes(savedStartTypes);
+                }
+
+                return anySuccess;
+            }
+            catch (Exception ex)
             {
-                SaveOriginalStartTypes(savedStartTypes);
+                LogManager.Warn($"Failed to restore/start Acer services: {ex.Message}", "AcerService");
+                return false;
             }
-
-            return anySuccess;
-        }
-        catch (Exception ex)
-        {
-            LogManager.Warn($"Failed to restore/start Acer services: {ex.Message}", "AcerService");
-            return false;
         }
     }
 
     private static bool StopAndDisableFiltered(Func<AcerServiceMetadata, bool> predicate)
     {
-        try
+        lock (_serviceOpLock)
         {
-            var snapshots = _backend.GetTargetServiceSnapshots();
-            var savedStartTypes = LoadOriginalStartTypes();
-            bool modified = false;
-            bool anySuccess = false;
-
-            foreach (var snap in snapshots)
+            try
             {
-                var metadata = AcerServiceCatalog.GetMetadata(snap.ServiceName);
-                if (!predicate(metadata)) continue;
+                var snapshots = _backend.GetTargetServiceSnapshots();
+                var savedStartTypes = LoadOriginalStartTypes();
+                bool modified = false;
+                bool anySuccess = false;
 
-                bool recorded = RecordOriginalStartTypeIfUnset(snap.ServiceName, snap.StartType, savedStartTypes);
-                if (_backend.StopAndDisable(snap.ServiceName))
+                foreach (var snap in snapshots)
                 {
-                    anySuccess = true;
-                    if (recorded)
+                    var metadata = AcerServiceCatalog.GetMetadata(snap.ServiceName);
+                    if (!predicate(metadata)) continue;
+
+                    bool recorded = RecordOriginalStartTypeIfUnset(snap.ServiceName, snap.StartType, savedStartTypes);
+                    if (_backend.StopAndDisable(snap.ServiceName))
                     {
-                        modified = true;
+                        anySuccess = true;
+                        if (recorded)
+                        {
+                            modified = true;
+                        }
                     }
                 }
-            }
 
-            if (modified)
+                if (modified)
+                {
+                    SaveOriginalStartTypes(savedStartTypes);
+                }
+
+                return anySuccess;
+            }
+            catch (Exception ex)
             {
-                SaveOriginalStartTypes(savedStartTypes);
+                LogManager.Warn($"Failed to stop/disable filtered Acer services: {ex.Message}", "AcerService");
+                return false;
             }
-
-            return anySuccess;
-        }
-        catch (Exception ex)
-        {
-            LogManager.Warn($"Failed to stop/disable filtered Acer services: {ex.Message}", "AcerService");
-            return false;
         }
     }
 
@@ -483,6 +496,36 @@ public static class AcerServiceManager
         }
     }
 
+    internal static bool StopAndDisableCore(
+        Func<bool> disableStartType,
+        Func<bool> needsStop,
+        Action stopService,
+        Action waitForStop,
+        string serviceName)
+    {
+        if (!disableStartType())
+        {
+            return false;
+        }
+
+        if (needsStop())
+        {
+            stopService();
+            try
+            {
+                waitForStop();
+            }
+            catch (System.ServiceProcess.TimeoutException ex)
+            {
+                LogManager.Warn(
+                    $"Stop timed out for '{serviceName}'; service is already disabled: {ex.Message}",
+                    "AcerService");
+            }
+        }
+
+        return true;
+    }
+
     private sealed class WindowsAcerServiceBackend : IAcerServiceBackend
     {
         public IReadOnlyList<RawServiceSnapshot> GetTargetServiceSnapshots()
@@ -539,18 +582,12 @@ public static class AcerServiceManager
                 }
 
                 LogManager.Info($"Stopping and disabling Acer service: {svc.ServiceName}", "AcerService");
-                if (!ChangeServiceStartType(svc, Advapi32.SERVICE_DISABLED))
-                {
-                    return false;
-                }
-
-                if (status != ServiceControllerStatus.Stopped && status != ServiceControllerStatus.StopPending)
-                {
-                    svc.Stop();
-                    svc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(3));
-                }
-
-                return true;
+                return StopAndDisableCore(
+                    () => ChangeServiceStartType(svc, Advapi32.SERVICE_DISABLED),
+                    () => status != ServiceControllerStatus.Stopped && status != ServiceControllerStatus.StopPending,
+                    svc.Stop,
+                    () => svc.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(3)),
+                    serviceName);
             }
             catch (Exception ex)
             {

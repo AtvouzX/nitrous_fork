@@ -46,17 +46,33 @@ public partial class TrayApplication
 
     internal void SyncBacklightSettingsIfChanged()
     {
+        if (!_hardwareBootReady) return;
         var level = AcerWmiManager.GetBacklightLevel() ?? KeyboardBacklightLevel.Level2;
         bool timeout = AcerWmiManager.GetBacklightTimeout();
-        if (_lastSyncedBacklightLevel != level)
+        bool levelChanged = false;
+        bool timeoutChanged = false;
+        lock (_backlightLock)
         {
-            _lastSyncedBacklightLevel = level;
+            if (_lastSyncedBacklightLevel != level)
+            {
+                _lastSyncedBacklightLevel = level;
+                levelChanged = true;
+            }
+
+            if (_lastSyncedBacklightTimeout != timeout)
+            {
+                _lastSyncedBacklightTimeout = timeout;
+                timeoutChanged = true;
+            }
+        }
+
+        if (levelChanged)
+        {
             _ = AcerWmiManager.ApplyPhysicalBacklightLevelAsync(level);
         }
 
-        if (_lastSyncedBacklightTimeout != timeout)
+        if (timeoutChanged)
         {
-            _lastSyncedBacklightTimeout = timeout;
             _ = AcerWmiManager.SetBacklightTimeoutAsync(timeout);
         }
     }
@@ -71,10 +87,13 @@ public partial class TrayApplication
     {
         try
         {
-            AcerWmiManager.OnHardwareBacklightHotkey();
-            _backlightWatchdog.Reset();
-            _lastSyncedBacklightLevel = AcerWmiManager.GetBacklightLevel();
-            _lastSyncedBacklightTimeout = AcerWmiManager.GetBacklightTimeout();
+            lock (_backlightLock)
+            {
+                AcerWmiManager.OnHardwareBacklightHotkey();
+                _backlightWatchdog.Reset();
+                _lastSyncedBacklightLevel = AcerWmiManager.GetBacklightLevel();
+                _lastSyncedBacklightTimeout = AcerWmiManager.GetBacklightTimeout();
+            }
         }
         catch (Exception ex)
         {

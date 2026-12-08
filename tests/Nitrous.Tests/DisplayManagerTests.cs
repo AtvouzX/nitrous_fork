@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Nitrous.Enums;
+using Nitrous.Interop;
 using Nitrous.Managers;
 using Xunit;
 
@@ -82,5 +83,53 @@ public class DisplayManagerTests
         int second = DisplayManager.GetPrimaryMaxRefreshRate();
         Assert.True(first >= 60);
         Assert.True(second >= 60);
+    }
+
+    [Fact]
+    public void ApplyRefreshToPrimaryCcdPath_MutatesOnlyPrimaryPath_LeavesExternalMonitorUntouched()
+    {
+        var paths = new User32.DISPLAYCONFIG_PATH_INFO[2];
+        var modes = new User32.DISPLAYCONFIG_MODE_INFO[4];
+
+        // Path 0: external monitor at (1920, 0), 60 Hz
+        paths[0].sourceInfo.modeInfoIdx = 0;
+        paths[0].targetInfo.modeInfoIdx = 1;
+        paths[0].targetInfo.refreshRate = new User32.DISPLAYCONFIG_RATIONAL { Numerator = 60, Denominator = 1 };
+        modes[0].infoType = 1;
+        modes[0].info.sourceMode.position = new User32.POINTL { x = 1920, y = 0 };
+        modes[1].infoType = 2;
+        modes[1].info.targetMode.targetVideoSignalInfo.vSyncFreq = new User32.DISPLAYCONFIG_RATIONAL { Numerator = 60, Denominator = 1 };
+
+        // Path 1: primary laptop panel at (0, 0), 60 Hz -> target 144 Hz
+        paths[1].sourceInfo.modeInfoIdx = 2;
+        paths[1].targetInfo.modeInfoIdx = 3;
+        paths[1].targetInfo.refreshRate = new User32.DISPLAYCONFIG_RATIONAL { Numerator = 60, Denominator = 1 };
+        modes[2].infoType = 1;
+        modes[2].info.sourceMode.position = new User32.POINTL { x = 0, y = 0 };
+        modes[3].infoType = 2;
+        modes[3].info.targetMode.targetVideoSignalInfo.vSyncFreq = new User32.DISPLAYCONFIG_RATIONAL { Numerator = 60, Denominator = 1 };
+
+        bool applied = DisplayManager.ApplyRefreshToPrimaryCcdPath(paths, 2, modes, 4, 144);
+
+        Assert.True(applied);
+        Assert.Equal(60u, paths[0].targetInfo.refreshRate.Numerator);
+        Assert.Equal(60u, modes[1].info.targetMode.targetVideoSignalInfo.vSyncFreq.Numerator);
+        Assert.Equal(144u, paths[1].targetInfo.refreshRate.Numerator);
+        Assert.Equal(144u, modes[3].info.targetMode.targetVideoSignalInfo.vSyncFreq.Numerator);
+    }
+
+    [Fact]
+    public void ApplyRefreshToPrimaryCcdPath_MultiDisplayWithoutOrigin_ReturnsFalse()
+    {
+        var paths = new User32.DISPLAYCONFIG_PATH_INFO[2];
+        var modes = new User32.DISPLAYCONFIG_MODE_INFO[2];
+        paths[0].sourceInfo.modeInfoIdx = 0;
+        paths[1].sourceInfo.modeInfoIdx = 1;
+        modes[0].infoType = 1;
+        modes[0].info.sourceMode.position = new User32.POINTL { x = 1920, y = 0 };
+        modes[1].infoType = 1;
+        modes[1].info.sourceMode.position = new User32.POINTL { x = 3840, y = 0 };
+
+        Assert.False(DisplayManager.ApplyRefreshToPrimaryCcdPath(paths, 2, modes, 2, 144));
     }
 }

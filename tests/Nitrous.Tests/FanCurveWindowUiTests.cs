@@ -183,4 +183,41 @@ public class FanCurveWindowUiTests
             else SettingsManager.Save("GpuCurve_Performance", origGpuCurve);
         }
     }
+
+    [Fact]
+    public void FanCurveWindow_UncheckingCustomPreset_CancelsActiveRenamePanel()
+    {
+        string origPreset = SettingsManager.GetString("ActiveFanCurvePreset", "Auto");
+        try
+        {
+            SettingsManager.Save("ActiveFanCurvePreset", "Custom 1");
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                var window = new FanCurveWindow(vm);
+                try
+                {
+                    window.Show();
+                    Assert.True(window.TogUseCustomPreset.IsChecked == true);
+
+                    window.PresetViewPanel.Visibility = Visibility.Collapsed;
+                    window.PresetRenamePanel.Visibility = Visibility.Visible;
+
+                    window.TogUseCustomPreset.IsChecked = false;
+
+                    Assert.Equal(Visibility.Collapsed, window.PresetRenamePanel.Visibility);
+                    Assert.Equal(Visibility.Visible, window.PresetViewPanel.Visibility);
+                }
+                finally
+                {
+                    window.Close();
+                }
+            });
+        }
+        finally
+        {
+            SettingsManager.Save("ActiveFanCurvePreset", origPreset);
+        }
+    }
 }

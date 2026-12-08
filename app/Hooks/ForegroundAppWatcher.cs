@@ -22,6 +22,7 @@ public sealed class ForegroundAppWatcher : IDisposable
 
     private readonly Dictionary<uint, CachedExe> _exeCache = new();
     private readonly object _cacheLock = new();
+    private readonly object _stateLock = new();
     private User32.WinEventProc? _winEventProc; // rooted for hook lifetime
     private IntPtr _hook;
     private uint _lastPid;
@@ -32,33 +33,43 @@ public sealed class ForegroundAppWatcher : IDisposable
 
     public bool Start()
     {
-        if (_disposed) return false;
-        if (_hook != IntPtr.Zero) return true;
-
-        _winEventProc = OnWinEvent;
-        _hook = User32.SetWinEventHook(
-            User32.EVENT_SYSTEM_FOREGROUND, User32.EVENT_SYSTEM_FOREGROUND,
-            IntPtr.Zero, _winEventProc, 0, 0, User32.WINEVENT_OUTOFCONTEXT);
-
-        if (_hook == IntPtr.Zero)
+        lock (_stateLock)
         {
-            LogManager.Warn("ForegroundAppWatcher: SetWinEventHook failed; App Sync disabled", "AppSync");
-            return false;
+            if (_disposed) return false;
+            if (_hook != IntPtr.Zero) return true;
+
+            _winEventProc = OnWinEvent;
+            _hook = User32.SetWinEventHook(
+                User32.EVENT_SYSTEM_FOREGROUND, User32.EVENT_SYSTEM_FOREGROUND,
+                IntPtr.Zero, _winEventProc, 0, 0, User32.WINEVENT_OUTOFCONTEXT);
+
+            if (_hook == IntPtr.Zero)
+            {
+                LogManager.Warn("ForegroundAppWatcher: SetWinEventHook failed; App Sync disabled", "AppSync");
+                return false;
+            }
+            return true;
         }
-        return true;
     }
 
     /// <summary>Re-reports the current foreground window (e.g. after session unlock).</summary>
     public void RaiseCurrentForeground()
     {
-        if (_disposed) return;
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+        }
         var hwnd = User32.GetForegroundWindow();
         if (hwnd != IntPtr.Zero) HandleForeground(hwnd, force: true);
     }
 
     private void OnWinEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (_disposed || hwnd == IntPtr.Zero) return;
+        if (hwnd == IntPtr.Zero) return;
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+        }
         HandleForeground(hwnd, force: false);
     }
 
@@ -68,8 +79,12 @@ public sealed class ForegroundAppWatcher : IDisposable
         {
             User32.GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid == 0) return;
-            if (!force && pid == _lastPid) return;
-            _lastPid = pid;
+            lock (_stateLock)
+            {
+                if (_disposed) return;
+                if (!force && pid == _lastPid) return;
+                _lastPid = pid;
+            }
 
             if (pid == (uint)Environment.ProcessId)
             {
@@ -130,13 +145,19 @@ public sealed class ForegroundAppWatcher : IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
-        if (_hook != IntPtr.Zero)
+        IntPtr hookToUnhook;
+        lock (_stateLock)
         {
-            User32.UnhookWinEvent(_hook);
+            if (_disposed) return;
+            _disposed = true;
+            hookToUnhook = _hook;
             _hook = IntPtr.Zero;
+            _winEventProc = null;
         }
-        _winEventProc = null;
+
+        if (hookToUnhook != IntPtr.Zero)
+        {
+            User32.UnhookWinEvent(hookToUnhook);
+        }
     }
 }

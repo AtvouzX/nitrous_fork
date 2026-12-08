@@ -931,4 +931,38 @@ public class AcerServicesWindowUiTests
             RestoreLockKeyAndServiceSettings(prior);
         }
     }
+
+    [Fact]
+    public void RefreshAcerServicesAsync_DropsStaleSummaryGeneration()
+    {
+        var prior = SnapshotLockKeyAndServiceSettings();
+        var backend = new FakeAcerServiceBackend();
+        backend.Services["AASSvc"] = ("Acer Agent Service", ServiceControllerStatus.Running, ServiceStartMode.Automatic);
+
+        try
+        {
+            SettingsManager.Delete(AcerServiceManager.OriginalStartTypesSettingKey);
+            AcerServiceManager.SetBackendForTesting(backend);
+
+            RunInSta(() =>
+            {
+                using var vm = new DashboardViewModel();
+                vm.RefreshAcerServicesAsync().GetAwaiter().GetResult();
+                Assert.Equal(1, vm.AcerServicesTotalCount);
+                Assert.Equal(1, vm.AcerServicesRunningCount);
+
+                // Applying a stale generation snapshot must not overwrite newer state
+                var stale = new AcerServiceSummary { TotalFound = 99, RunningCount = 99 };
+                vm.ApplyAcerServiceSummary(stale, generation: 0);
+
+                Assert.Equal(1, vm.AcerServicesTotalCount);
+                Assert.Equal(1, vm.AcerServicesRunningCount);
+            });
+        }
+        finally
+        {
+            AcerServiceManager.SetBackendForTesting(null);
+            RestoreLockKeyAndServiceSettings(prior);
+        }
+    }
 }

@@ -58,31 +58,53 @@ public partial class NvidiaGpuManager
     /// D3Cold dGPU instead of deferring while the GPU sleeps.
     /// Idempotent: skips calls if the same mode was already accepted.
     /// </summary>
+    private bool ShouldSyncWhisperOnProfileChange(bool wantWhisper, bool online)
+    {
+        if (wantWhisper || online) return true;
+        lock (_driverLock)
+        {
+            return _lastAppliedWhisperMode == true;
+        }
+    }
+
     public bool SetWhisperMode(bool enable)
     {
-        if (_lastAppliedWhisperMode == enable)
+        bool initialized;
+        bool success;
+        lock (_driverLock)
         {
-            return true;
+            if (_lastAppliedWhisperMode == enable)
+            {
+                return true;
+            }
+
+            initialized = EnsureInitializedForWhisper();
+            if (!initialized)
+            {
+                _lastAppliedWhisperMode = null;
+                success = false;
+            }
+            else
+            {
+                success = SetWhisperModeInternal(enable);
+                _lastAppliedWhisperMode = success ? enable : null;
+            }
         }
 
-        if (!EnsureInitializedForWhisper())
+        if (!initialized)
         {
-            _lastAppliedWhisperMode = null;
             SettingsManager.Save(WhisperStateKey, WhisperStateUnavailable);
             LogManager.Debug($"SetWhisperMode: NvAPI unavailable; Whisper mode ({enable}) not applied", "NvidiaGpu");
             return false;
         }
 
-        bool success = SetWhisperModeInternal(enable);
         if (success)
         {
-            _lastAppliedWhisperMode = enable;
             SettingsManager.Save(WhisperStateKey, enable ? WhisperStateOn : WhisperStateOff);
             LogManager.Info($"Whisper mode set to {(enable ? "ON" : "OFF")}", "NvidiaGpu");
         }
         else
         {
-            _lastAppliedWhisperMode = null;
             SettingsManager.Save(WhisperStateKey, WhisperStateUnavailable);
         }
         return success;

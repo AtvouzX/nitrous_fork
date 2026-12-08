@@ -44,8 +44,6 @@ public partial class NvidiaGpuManager : IDisposable
 
             _internalGpu = null;
             _nvmlDeviceHandle = IntPtr.Zero;
-            _nvapiInitialized = false;
-            _nvmlInitialized = false;
             _lastAutoApplyTick = 0;
             if (!preserveWhisperState)
             {
@@ -53,29 +51,62 @@ public partial class NvidiaGpuManager : IDisposable
             }
             InvalidateWhisperDelegate();
 
-            if (hadNvapi)
-            {
-                try
-                {
-                    NVIDIA.Unload();
-                }
-                catch (Exception ex)
-                {
-                    if (LogManager.IsDebugEnabled) LogManager.Debug($"NVIDIA.Unload failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
-                }
-            }
+            RollbackPartialInit(
+                ref hadNvapi,
+                ref hadNvml,
+                () => NVIDIA.Unload(),
+                () => NativeNvml.Shutdown());
+            _nvapiInitialized = false;
+            _nvmlInitialized = false;
+        }
+    }
 
-            if (hadNvml)
+    internal static void RollbackPartialInit(
+        ref bool nvapiInitialized,
+        ref bool nvmlInitialized,
+        Action unloadNvapi,
+        Action shutdownNvml)
+    {
+        if (nvapiInitialized)
+        {
+            try
             {
-                try
-                {
-                    NativeNvml.Shutdown();
-                }
-                catch (Exception ex)
-                {
-                    if (LogManager.IsDebugEnabled) LogManager.Debug($"NativeNvml.Shutdown failed during ResetGpuHandle: {ex.Message}", "NvidiaGpu");
-                }
+                unloadNvapi();
             }
+            catch (Exception ex)
+            {
+                if (LogManager.IsDebugEnabled) LogManager.Debug($"NVIDIA.Unload failed during driver cleanup: {ex.Message}", "NvidiaGpu");
+            }
+            nvapiInitialized = false;
+        }
+
+        if (nvmlInitialized)
+        {
+            try
+            {
+                shutdownNvml();
+            }
+            catch (Exception ex)
+            {
+                if (LogManager.IsDebugEnabled) LogManager.Debug($"NativeNvml.Shutdown failed during driver cleanup: {ex.Message}", "NvidiaGpu");
+            }
+            nvmlInitialized = false;
+        }
+    }
+
+    internal bool HasBoundDriverState()
+    {
+        lock (_driverLock)
+        {
+            return _nvapiInitialized || _nvmlInitialized || _internalGpu != null || _nvmlDeviceHandle != IntPtr.Zero;
+        }
+    }
+
+    internal void SimulateInitializedNvApiForTesting()
+    {
+        lock (_driverLock)
+        {
+            _nvapiInitialized = true;
         }
     }
 
@@ -135,7 +166,7 @@ public partial class NvidiaGpuManager : IDisposable
     {
         if (!IsGpuAwake())
         {
-            if (_internalGpu != null)
+            if (HasBoundDriverState())
             {
                 ResetGpuHandle();
             }
@@ -143,9 +174,12 @@ public partial class NvidiaGpuManager : IDisposable
             return false;
         }
 
-        if (_internalGpu != null) return true;
-        InitializeNvAPI();
-        return _internalGpu != null;
+        lock (_driverLock)
+        {
+            if (_internalGpu != null) return true;
+            InitializeNvAPI();
+            return _internalGpu != null;
+        }
     }
 
     public const int MaxCoreOffset = 200;
@@ -305,8 +339,11 @@ public partial class NvidiaGpuManager : IDisposable
                 if (LogManager.IsDebugEnabled) LogManager.Debug($"InitializeNvAPI failed: {ex.Message}", "NvidiaGpu");
                 _internalGpu = null;
                 _nvmlDeviceHandle = IntPtr.Zero;
-                _nvapiInitialized = false;
-                _nvmlInitialized = false;
+                RollbackPartialInit(
+                    ref _nvapiInitialized,
+                    ref _nvmlInitialized,
+                    () => NVIDIA.Unload(),
+                    () => NativeNvml.Shutdown());
             }
         }
     }
@@ -425,147 +462,144 @@ public partial class NvidiaGpuManager : IDisposable
                 _sleepPendingUntil = DateTime.MinValue;
             }
 
-            // If the application started while the GPU was asleep, the NVML handle might be zero.
-            // Now that we know it is awake, initialize the handle if it's missing.
-            if (_nvmlDeviceHandle == IntPtr.Zero)
+            lock (_driverLock)
             {
-                lock (_driverLock)
+                // If the application started while the GPU was asleep, the NVML handle might be zero.
+                // Now that we know it is awake, initialize the handle if it's missing.
+                if (_nvmlDeviceHandle == IntPtr.Zero && NativeNvml.Init() == NvmlReturn.Success)
                 {
-                    if (_nvmlDeviceHandle == IntPtr.Zero && NativeNvml.Init() == NvmlReturn.Success)
-                    {
-                        _nvmlInitialized = true;
-                        if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
-                            _nvmlDeviceHandle = IntPtr.Zero;
-                        if (_nvmlDeviceHandle != IntPtr.Zero &&
-                            NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
-                            NvmlReturn.Success)
-                        {
-                            _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
-                            _cachedArchName = arch.ToString();
-                            t.Architecture = _cachedArchName;
-                        }
-                    }
-                }
-            }
-
-            if (_nvmlDeviceHandle == IntPtr.Zero) return t;
-
-            try
-            {
-                // Phase 2: Check if Nitrous itself is the only process keeping the GPU awake on battery.
-                // If so, shut down NVML and NvAPI to allow the GPU to go back to D3Cold sleep.
-                // On AC power, the discrete GPU remains active and is never forcibly put to sleep while telemetry is running.
-                if (!isAcOnline)
-                {
-                    uint graphicsCount = 32;
-                    _cachedGraphicsInfos ??= new NvmlProcessInfo[32];
-                    bool hasGraphics =
-                        NativeNvml.DeviceGetGraphicsRunningProcesses(_nvmlDeviceHandle, ref graphicsCount,
-                            _cachedGraphicsInfos) == NvmlReturn.Success;
-
-                    uint computeCount = 32;
-                    _cachedComputeInfos ??= new NvmlProcessInfo[32];
-                    bool hasCompute =
-                        NativeNvml.DeviceGetComputeRunningProcesses(_nvmlDeviceHandle, ref computeCount,
-                            _cachedComputeInfos) == NvmlReturn.Success;
-
-                    if (hasGraphics || hasCompute)
-                    {
-                        bool shouldSleep = IsOnlyNitrousRunningOnGpu(
-                            hasGraphics ? _cachedGraphicsInfos : null, hasGraphics ? graphicsCount : 0,
-                            hasCompute ? _cachedComputeInfos : null, hasCompute ? computeCount : 0,
-                            Environment.ProcessId);
-
-                        if (shouldSleep)
-                        {
-                            LogManager.Info(
-                                "Only Nitrous is running on the GPU on battery. Unloading NVML to allow sleep.",
-                                "NvidiaGpu");
-                            ResetGpuHandle(preserveWhisperState: true);
-                            _sleepPendingUntil = DateTime.UtcNow.AddSeconds(15);
-
-                            t.PState = "Sleep";
-                            t.CoreTemp = 0;
-                            t.GpuLoad = 0;
-                            t.Name = "NVIDIA (Asleep)";
-                            return t;
-                        }
-                    }
-                }
-            }
-            catch
-            {
-                // Ignore process check errors on older drivers
-            }
-
-            try
-            {
-                // Name
-                if (_cachedGpuName == null)
-                {
-                    var nameBuilder = new StringBuilder(64);
-                    if (NativeNvml.DeviceGetName(_nvmlDeviceHandle, nameBuilder, (uint)nameBuilder.Capacity) ==
+                    _nvmlInitialized = true;
+                    if (NativeNvml.DeviceGetHandleByIndex(0, out _nvmlDeviceHandle) != NvmlReturn.Success)
+                        _nvmlDeviceHandle = IntPtr.Zero;
+                    if (_nvmlDeviceHandle != IntPtr.Zero &&
+                        NativeNvml.DeviceGetArchitecture(_nvmlDeviceHandle, out NvmlDeviceArchitecture arch) ==
                         NvmlReturn.Success)
-                        _cachedGpuName = nameBuilder.ToString();
+                    {
+                        _memoryClockDivisor = ((int)arch >= 10) ? 8.0 : 4.0;
+                        _cachedArchName = arch.ToString();
+                        t.Architecture = _cachedArchName;
+                    }
                 }
 
-                t.Name = _cachedGpuName ?? "NVIDIA GPU";
+                if (_nvmlDeviceHandle == IntPtr.Zero) return t;
 
-                // Load
-                if (NativeNvml.DeviceGetUtilizationRates(_nvmlDeviceHandle, out NvmlUtilization util) ==
-                    NvmlReturn.Success)
+                try
                 {
-                    t.GpuLoad = (int)util.Gpu;
-                    t.HasLoadSample = true;
+                    // Phase 2: Check if Nitrous itself is the only process keeping the GPU awake on battery.
+                    // If so, shut down NVML and NvAPI to allow the GPU to go back to D3Cold sleep.
+                    // On AC power, the discrete GPU remains active and is never forcibly put to sleep while telemetry is running.
+                    if (!isAcOnline)
+                    {
+                        uint graphicsCount = 32;
+                        _cachedGraphicsInfos ??= new NvmlProcessInfo[32];
+                        bool hasGraphics =
+                            NativeNvml.DeviceGetGraphicsRunningProcesses(_nvmlDeviceHandle, ref graphicsCount,
+                                _cachedGraphicsInfos) == NvmlReturn.Success;
+
+                        uint computeCount = 32;
+                        _cachedComputeInfos ??= new NvmlProcessInfo[32];
+                        bool hasCompute =
+                            NativeNvml.DeviceGetComputeRunningProcesses(_nvmlDeviceHandle, ref computeCount,
+                                _cachedComputeInfos) == NvmlReturn.Success;
+
+                        if (hasGraphics || hasCompute)
+                        {
+                            bool shouldSleep = IsOnlyNitrousRunningOnGpu(
+                                hasGraphics ? _cachedGraphicsInfos : null, hasGraphics ? graphicsCount : 0,
+                                hasCompute ? _cachedComputeInfos : null, hasCompute ? computeCount : 0,
+                                Environment.ProcessId);
+
+                            if (shouldSleep)
+                            {
+                                LogManager.Info(
+                                    "Only Nitrous is running on the GPU on battery. Unloading NVML to allow sleep.",
+                                    "NvidiaGpu");
+                                ResetGpuHandle(preserveWhisperState: true);
+                                _sleepPendingUntil = DateTime.UtcNow.AddSeconds(15);
+
+                                t.PState = "Sleep";
+                                t.CoreTemp = 0;
+                                t.GpuLoad = 0;
+                                t.Name = "NVIDIA (Asleep)";
+                                return t;
+                            }
+                        }
+                    }
                 }
-
-                // Temp
-                if (NativeNvml.DeviceGetTemperature(_nvmlDeviceHandle, NvmlTemperatureSensors.Gpu, out uint temp) ==
-                    NvmlReturn.Success)
-                    t.CoreTemp = (int)temp;
-
-                // Memory
-                if (NativeNvml.DeviceGetMemoryInfo(_nvmlDeviceHandle, out NvmlMemory mem) == NvmlReturn.Success)
+                catch
                 {
-                    // Convert bytes to Megabytes
-                    t.VramUsedMb = (int)(mem.Used / (1024 * 1024));
-                    if (_cachedVramTotal == 0)
-                        _cachedVramTotal = (int)(mem.Total / (1024 * 1024));
-                    t.VramTotalMb = _cachedVramTotal;
+                    // Ignore process check errors on older drivers
                 }
 
-                // P-State (Format string to match SMI output like "P0", "P8")
-                if (NativeNvml.DeviceGetPerformanceState(_nvmlDeviceHandle, out NvmlPstates pState) ==
-                    NvmlReturn.Success)
-                    t.PState = FormatPState(pState);
-
-                // Clocks
-                if (NativeNvml.DeviceGetClockInfo(_nvmlDeviceHandle, NvmlClockType.Graphics, out uint coreClock) ==
-                    NvmlReturn.Success)
-                    t.CurrentCoreClock = (int)coreClock;
-
-                if (NativeNvml.DeviceGetClockInfo(_nvmlDeviceHandle, NvmlClockType.Mem, out uint memClock) ==
-                    NvmlReturn.Success)
-                    t.CurrentMemoryClock = (int)(memClock / _memoryClockDivisor);
-
-                // Power Limits (Convert milliwatts to Watts)
-                if (NativeNvml.DeviceGetPowerUsage(_nvmlDeviceHandle, out uint powerDraw) == NvmlReturn.Success)
-                    t.PowerDrawW = UnitConverter.MwToWRounded(powerDraw);
-
-                if (NativeNvml.DeviceGetEnforcedPowerLimit(_nvmlDeviceHandle, out uint enforced) == NvmlReturn.Success)
-                    t.EnforcedPowerLimitW = UnitConverter.MwToWRounded(enforced);
-
-                if (NativeNvml.DeviceGetPowerManagementLimitConstraints(_nvmlDeviceHandle, out uint minLimit,
-                        out uint maxLimit) == NvmlReturn.Success)
+                try
                 {
-                    t.MinPowerLimitW = UnitConverter.MwToWRounded(minLimit);
-                    t.MaxPowerLimitW = UnitConverter.MwToWRounded(maxLimit);
+                    // Name
+                    if (_cachedGpuName == null)
+                    {
+                        var nameBuilder = new StringBuilder(64);
+                        if (NativeNvml.DeviceGetName(_nvmlDeviceHandle, nameBuilder, (uint)nameBuilder.Capacity) ==
+                            NvmlReturn.Success)
+                            _cachedGpuName = nameBuilder.ToString();
+                    }
+
+                    t.Name = _cachedGpuName ?? "NVIDIA GPU";
+
+                    // Load
+                    if (NativeNvml.DeviceGetUtilizationRates(_nvmlDeviceHandle, out NvmlUtilization util) ==
+                        NvmlReturn.Success)
+                    {
+                        t.GpuLoad = (int)util.Gpu;
+                        t.HasLoadSample = true;
+                    }
+
+                    // Temp
+                    if (NativeNvml.DeviceGetTemperature(_nvmlDeviceHandle, NvmlTemperatureSensors.Gpu, out uint temp) ==
+                        NvmlReturn.Success)
+                        t.CoreTemp = (int)temp;
+
+                    // Memory
+                    if (NativeNvml.DeviceGetMemoryInfo(_nvmlDeviceHandle, out NvmlMemory mem) == NvmlReturn.Success)
+                    {
+                        // Convert bytes to Megabytes
+                        t.VramUsedMb = (int)(mem.Used / (1024 * 1024));
+                        if (_cachedVramTotal == 0)
+                            _cachedVramTotal = (int)(mem.Total / (1024 * 1024));
+                        t.VramTotalMb = _cachedVramTotal;
+                    }
+
+                    // P-State (Format string to match SMI output like "P0", "P8")
+                    if (NativeNvml.DeviceGetPerformanceState(_nvmlDeviceHandle, out NvmlPstates pState) ==
+                        NvmlReturn.Success)
+                        t.PState = FormatPState(pState);
+
+                    // Clocks
+                    if (NativeNvml.DeviceGetClockInfo(_nvmlDeviceHandle, NvmlClockType.Graphics, out uint coreClock) ==
+                        NvmlReturn.Success)
+                        t.CurrentCoreClock = (int)coreClock;
+
+                    if (NativeNvml.DeviceGetClockInfo(_nvmlDeviceHandle, NvmlClockType.Mem, out uint memClock) ==
+                        NvmlReturn.Success)
+                        t.CurrentMemoryClock = (int)(memClock / _memoryClockDivisor);
+
+                    // Power Limits (Convert milliwatts to Watts)
+                    if (NativeNvml.DeviceGetPowerUsage(_nvmlDeviceHandle, out uint powerDraw) == NvmlReturn.Success)
+                        t.PowerDrawW = UnitConverter.MwToWRounded(powerDraw);
+
+                    if (NativeNvml.DeviceGetEnforcedPowerLimit(_nvmlDeviceHandle, out uint enforced) == NvmlReturn.Success)
+                        t.EnforcedPowerLimitW = UnitConverter.MwToWRounded(enforced);
+
+                    if (NativeNvml.DeviceGetPowerManagementLimitConstraints(_nvmlDeviceHandle, out uint minLimit,
+                            out uint maxLimit) == NvmlReturn.Success)
+                    {
+                        t.MinPowerLimitW = UnitConverter.MwToWRounded(minLimit);
+                        t.MaxPowerLimitW = UnitConverter.MwToWRounded(maxLimit);
+                    }
                 }
-            }
-            catch (Exception ex)
-            {
-                // Ignore P/Invoke exceptions on unsupported platforms or sleeping GPUs
-                LogManager.Debug($"GPU telemetry read failed: {ex.Message}", "NvidiaGpu");
+                catch (Exception ex)
+                {
+                    // Ignore P/Invoke exceptions on unsupported platforms or sleeping GPUs
+                    LogManager.Debug($"GPU telemetry read failed: {ex.Message}", "NvidiaGpu");
+                }
             }
 
             return t;

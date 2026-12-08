@@ -111,11 +111,19 @@ public partial class DashboardViewModel
     public ICommand ResetGpuClocksCommand { get; private set; } = null!;
     public ICommand DismissGpuAlertCommand { get; private set; } = null!;
 
+    private enum GpuTuningOperation
+    {
+        Idle = 0,
+        Applying = 1,
+        Resetting = 2
+    }
+
     private bool _useVendorGpuDefaults;
     private int _vendorDefaultsSeq;
-    private bool _isApplyingGpuClocks;
-    private bool _isResettingGpuClocks;
+    private GpuTuningOperation _gpuTuningOp;
     private CancellationTokenSource? _applyBtnResetCts;
+
+    internal bool IsGpuTuningBusyForTesting => _gpuTuningOp != GpuTuningOperation.Idle;
 
     public bool UseVendorGpuDefaults
     {
@@ -138,7 +146,12 @@ public partial class DashboardViewModel
         try
         {
             await _gpuManager.SetUseVendorGpuDefaultsAsync(enable);
-            if (seq != Volatile.Read(ref _vendorDefaultsSeq)) return;
+            if (seq != Volatile.Read(ref _vendorDefaultsSeq) ||
+                _gpuTuningOp != GpuTuningOperation.Idle ||
+                _disposed)
+            {
+                return;
+            }
             var (core, memory) = _gpuManager.ResolveProfileOffsets(ActivePowerProfile);
             GpuCoreOffset = core;
             GpuMemoryOffset = memory;
@@ -174,10 +187,10 @@ public partial class DashboardViewModel
         UseVendorGpuDefaultsTooltip =
             VendorGpuOcDefaults.DescribeOffsets(NvidiaGpuManager.GetNvidiaPciId());
 
-        ApplyGpuClocksCommand = new RelayCommand(async _ =>
+        ApplyGpuClocksCommand = new RelayCommand(_ =>
         {
-            if (_isApplyingGpuClocks) return;
-            _isApplyingGpuClocks = true;
+            if (_gpuTuningOp != GpuTuningOperation.Idle) return;
+            _gpuTuningOp = GpuTuningOperation.Applying;
             bool scheduleBtnReset = false;
             try
             {
@@ -288,7 +301,7 @@ public partial class DashboardViewModel
             }
             finally
             {
-                _isApplyingGpuClocks = false;
+                _gpuTuningOp = GpuTuningOperation.Idle;
                 if (scheduleBtnReset)
                 {
                     _ = ResetApplyButtonAfterDelayAsync();
@@ -298,8 +311,8 @@ public partial class DashboardViewModel
 
         ResetGpuClocksCommand = new RelayCommand(async _ =>
         {
-            if (_isResettingGpuClocks) return;
-            _isResettingGpuClocks = true;
+            if (_gpuTuningOp != GpuTuningOperation.Idle) return;
+            _gpuTuningOp = GpuTuningOperation.Resetting;
             try
             {
                 _userMutatedPowerOrGpu = true;
@@ -337,7 +350,7 @@ public partial class DashboardViewModel
             }
             finally
             {
-                _isResettingGpuClocks = false;
+                _gpuTuningOp = GpuTuningOperation.Idle;
             }
         });
     }

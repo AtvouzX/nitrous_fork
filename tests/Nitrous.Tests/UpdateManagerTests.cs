@@ -112,4 +112,21 @@ public class UpdateManagerTests
 
         Assert.Equal(expected, isRestartOrUpdate);
     }
+
+    [Fact]
+    public void TryBeginUpdateCheck_RejectsConcurrentCallsUntilCompleted()
+    {
+        Assert.True(UpdateManager.TryBeginUpdateCheck());
+        try
+        {
+            Assert.False(UpdateManager.TryBeginUpdateCheck());
+        }
+        finally
+        {
+            UpdateManager.EndUpdateCheck();
+        }
+
+        Assert.True(UpdateManager.TryBeginUpdateCheck());
+        UpdateManager.EndUpdateCheck();
+    }
 }

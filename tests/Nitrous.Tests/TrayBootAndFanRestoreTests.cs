@@ -138,7 +138,49 @@ public class TrayBootAndFanRestoreTests : IDisposable
                 }
             });
             Assert.True(fanTouched, $"AC restore with {fan} fan must touch fan WMI (SetFansAsync).");
+            lock (calls)
+            {
+                int powerIdx = calls.FindIndex(c => c.Method == "SetGamingMiscSetting");
+                int fanIdx = calls.FindIndex(c => c.Method == "SetGamingFanBehavior" && c.Input == expectedBehavior);
+                Assert.True(powerIdx >= 0 && fanIdx > powerIdx,
+                    $"Power mode write ({powerIdx}) must complete before fan write ({fanIdx}).");
+            }
         });
+    }
+
+    [Fact]
+    public void PreBootGuards_WhenHardwareBootNotReady_SkipScenarioAndBacklightSync()
+    {
+        int origScenarioEnabled = SettingsManager.GetInt(ScenarioStore.EnabledKey, 0);
+        int origBacklightLevel = SettingsManager.GetInt("KeyboardBacklightLevel", (int)KeyboardBacklightLevel.Level2);
+        try
+        {
+            bool wmiCalled = false;
+            AcerWmiManager.SetWmiInvokeForTesting((_, _, _) => { wmiCalled = true; return true; });
+            AcerWmiManager.SetWmiBufferInvokeForTesting((_, _, _) => { wmiCalled = true; return true; });
+
+            RunInSta(() =>
+            {
+                using var tray = new TrayApplication();
+                tray.SetHardwareBootReadyForTesting(false);
+
+                SettingsManager.Save(ScenarioStore.EnabledKey, 1);
+                ScenarioStore.RequestApply();
+                SettingsManager.Save("KeyboardBacklightLevel", (int)KeyboardBacklightLevel.Level1);
+
+                tray.ReloadScenariosIfChanged();
+                tray.SyncBacklightSettingsIfChanged();
+
+                Assert.False(wmiCalled);
+            });
+        }
+        finally
+        {
+            AcerWmiManager.SetWmiInvokeForTesting(null);
+            AcerWmiManager.SetWmiBufferInvokeForTesting(null);
+            SettingsManager.Save(ScenarioStore.EnabledKey, origScenarioEnabled);
+            SettingsManager.Save("KeyboardBacklightLevel", origBacklightLevel);
+        }
     }
 
     [Fact]

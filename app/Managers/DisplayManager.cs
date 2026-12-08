@@ -197,6 +197,58 @@ public static class DisplayManager
         }
     }
 
+    internal static bool ApplyRefreshToPrimaryCcdPath(
+        User32.DISPLAYCONFIG_PATH_INFO[] paths,
+        uint pathCount,
+        User32.DISPLAYCONFIG_MODE_INFO[] modes,
+        uint modeCount,
+        int targetHz)
+    {
+        if (pathCount == 0 || paths.Length < pathCount || modes.Length < modeCount)
+        {
+            return false;
+        }
+
+        int primaryIndex = -1;
+        for (int i = 0; i < pathCount; i++)
+        {
+            uint srcModeIdx = paths[i].sourceInfo.modeInfoIdx;
+            if (srcModeIdx < modeCount &&
+                modes[srcModeIdx].infoType == 1 && /* Source mode */
+                modes[srcModeIdx].info.sourceMode.position.x == 0 &&
+                modes[srcModeIdx].info.sourceMode.position.y == 0)
+            {
+                primaryIndex = i;
+                break;
+            }
+        }
+
+        if (primaryIndex < 0)
+        {
+            if (pathCount == 1) primaryIndex = 0;
+            else return false;
+        }
+
+        paths[primaryIndex].targetInfo.refreshRate = new User32.DISPLAYCONFIG_RATIONAL
+        {
+            Numerator = (uint)targetHz,
+            Denominator = 1
+        };
+
+        uint targetModeIdx = paths[primaryIndex].targetInfo.modeInfoIdx;
+        if (targetModeIdx < modeCount && modes[targetModeIdx].infoType == 2 /* Target mode */)
+        {
+            modes[targetModeIdx].info.targetMode.targetVideoSignalInfo.vSyncFreq =
+                new User32.DISPLAYCONFIG_RATIONAL
+                {
+                    Numerator = (uint)targetHz,
+                    Denominator = 1
+                };
+        }
+
+        return true;
+    }
+
     public static bool TryApplyRefreshViaCcd(int targetHz)
     {
         try
@@ -212,24 +264,11 @@ public static class DisplayManager
                 IntPtr.Zero);
             if (err != 0) return false;
 
-            for (int i = 0; i < pathCount; i++)
+            if (!ApplyRefreshToPrimaryCcdPath(paths, pathCount, modes, modeCount, targetHz))
             {
-                paths[i].targetInfo.refreshRate = new User32.DISPLAYCONFIG_RATIONAL
-                {
-                    Numerator = (uint)targetHz,
-                    Denominator = 1
-                };
-
-                uint targetModeIdx = paths[i].targetInfo.modeInfoIdx;
-                if (targetModeIdx < modeCount && modes[targetModeIdx].infoType == 2 /* Target mode */)
-                {
-                    modes[targetModeIdx].info.targetMode.targetVideoSignalInfo.vSyncFreq =
-                        new User32.DISPLAYCONFIG_RATIONAL
-                        {
-                            Numerator = (uint)targetHz,
-                            Denominator = 1
-                        };
-                }
+                LogManager.Debug("TryApplyRefreshViaCcd could not identify primary display path; skipping SetDisplayConfig",
+                    "Display");
+                return false;
             }
 
             uint flags = User32.SDC_APPLY | User32.SDC_USE_SUPPLIED_DISPLAY_CONFIG | User32.SDC_ALLOW_CHANGES |

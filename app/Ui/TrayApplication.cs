@@ -60,10 +60,14 @@ public partial class TrayApplication : ApplicationContext
     private bool _contextMenuBuilt;
     private double _trayReadyMs;
     private BacklightHotkeyWatcher? _backlightHotkeyWatcher;
+    private readonly object _backlightLock = new();
+    private volatile bool _hardwareBootReady;
     private string _lastCyclePowerHotkey = string.Empty;
     private KeyboardBacklightLevel? _lastSyncedBacklightLevel;
     private bool? _lastSyncedBacklightTimeout;
     private string _lastDashboardHotkey = string.Empty;
+
+    internal void SetHardwareBootReadyForTesting(bool ready) => _hardwareBootReady = ready;
 
     private const int HK_CYCLE_POWER = 1;
     private const int HK_DASHBOARD = 99;
@@ -117,6 +121,7 @@ public partial class TrayApplication : ApplicationContext
 
         if (isTestHost)
         {
+            _hardwareBootReady = true;
             try
             {
                 trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Shield;
@@ -307,7 +312,7 @@ public partial class TrayApplication : ApplicationContext
         {
             int eventId = Interlocked.Increment(ref _powerEventId);
             await Task.Delay(3500, _engineCts.Token);
-            if (eventId != Volatile.Read(ref _powerEventId) || Volatile.Read(ref _cleanedUp) != 0) return;
+            if (eventId != Volatile.Read(ref _powerEventId) || Volatile.Read(ref _cleanedUp) != 0 || !_hardwareBootReady) return;
 
             if (ScenarioStore.IsEnabled && !ScenarioStore.IsSuspended)
             {
@@ -393,8 +398,7 @@ public partial class TrayApplication : ApplicationContext
                     SettingsManager.Get("CustomFanSpeedGpu", 50));
             else
             {
-                _ = AcerWmiManager.ApplyPowerProfileAsync(activeMode);
-                _ = AcerWmiManager.SetFansAsync(activeFan);
+                _ = ApplyPowerAndFanSequentiallyAsync(activeMode, activeFan);
             }
 
             SettingsManager.Save("LastFanMode", activeFan.ToString());
@@ -426,7 +430,23 @@ public partial class TrayApplication : ApplicationContext
         var refreshMode = (RefreshProfile)SettingsManager.Get("RefreshMode", (int)RefreshProfile.Auto);
         DisplayManager.ApplyRefreshProfile(refreshMode, isOnline);
 
-        _ = EnsureGpuManager().ApplyProfileOcAsync(currentProfile, isOnline);
+        _ = EnsureGpuManager().ApplyProfileOcAsync(
+            currentProfile,
+            isOnline,
+            applyClockOffsets: !isStartup || ShouldApplyBootOc(isOnline));
+    }
+
+    private static async Task ApplyPowerAndFanSequentiallyAsync(PowerProfile activeMode, FanProfile activeFan)
+    {
+        try
+        {
+            await AcerWmiManager.ApplyPowerProfileAsync(activeMode).ConfigureAwait(false);
+            await AcerWmiManager.SetFansAsync(activeFan).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            LogManager.Warn($"Sequential power/fan restore failed: {ex.Message}", "Tray");
+        }
     }
 
 

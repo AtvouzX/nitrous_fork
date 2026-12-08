@@ -14,10 +14,13 @@ public partial class DashboardPageView : UserControl
     private bool _lcdOverdriveLoading = true;
     private bool _lcdOverdriveBusy;
     private bool _lcdOverdriveAvailable;
+    private bool _isUnloaded;
 
     public DashboardPageView()
     {
         InitializeComponent();
+        Loaded += (_, _) => _isUnloaded = false;
+        Unloaded += (_, _) => _isUnloaded = true;
         if (NvidiaGpuManager.IsTestHost())
         {
             InitializeLcdOverdrive();
@@ -119,12 +122,21 @@ public partial class DashboardPageView : UserControl
             }
 
             var applied = await ReadLcdOverdriveAfterWriteAsync(wanted);
+            if (_isUnloaded || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
             if (applied is { On: var on } && on == wanted) return;
 
             SettingsManager.Save("LcdOverdriveRefused", 1);
             _lcdOverdriveAvailable = false;
             SetLcdOverdriveToggle(false);
             SetLcdOverdriveVisible(false);
+        }
+        catch (Exception ex)
+        {
+            LogManager.Warn($"LCD overdrive toggle failed: {ex.Message}", "DashboardView");
+            if (!_isUnloaded && !Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+            {
+                SetLcdOverdriveToggle(!wanted);
+            }
         }
         finally
         {
