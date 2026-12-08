@@ -441,7 +441,10 @@ public partial class TrayApplication : ApplicationContext
         try
         {
             await AcerWmiManager.ApplyPowerProfileAsync(activeMode).ConfigureAwait(false);
-            await AcerWmiManager.SetFansAsync(activeFan).ConfigureAwait(false);
+            if (AcerWmiManager.IsFanControlAllowed())
+            {
+                await AcerWmiManager.SetFansAsync(activeFan).ConfigureAwait(false);
+            }
         }
         catch (Exception ex)
         {

@@ -9,6 +9,18 @@ namespace Nitrous.Ui;
 
 public partial class TrayApplication : ApplicationContext
 {
+    private Action<bool>? _syncPowerMenuState;
+
+    internal static bool IsPowerProfileAllowedForPowerSource(PowerProfile profile, bool onAc, bool ecoSupported)
+    {
+        if (profile == PowerProfile.Eco && onAc) return false;
+        if (profile == PowerProfile.Quiet && !onAc && ecoSupported) return false;
+        return true;
+    }
+
+    internal void RefreshPowerMenuForTesting(bool refreshCapabilities = true) =>
+        _syncPowerMenuState?.Invoke(refreshCapabilities);
+
     private void EnsureContextMenuBuilt()
     {
         if (_contextMenuBuilt) return;
@@ -33,6 +45,16 @@ public partial class TrayApplication : ApplicationContext
             {
                 try
                 {
+                    var (clickOnAc, _) = AcerWmiManager.GetPowerState();
+                    if (!IsPowerProfileAllowedForPowerSource(profile, clickOnAc, AcerWmiManager.IsEcoModeSupported()))
+                    {
+                        LogManager.Warn(
+                            $"{profile} is unavailable on {(clickOnAc ? "AC" : "battery")}; ignoring Tray click",
+                            "Tray");
+                        _syncPowerMenuState?.Invoke(false);
+                        return;
+                    }
+
                     // Firmware refuses these modes on battery; resolve so the checkmark
                     // and the OSD show the mode that actually landed.
                     var resolved = AcerWmiManager.ResolvePowerProfileRequest(profile);
@@ -60,11 +82,7 @@ public partial class TrayApplication : ApplicationContext
                     await EnsureGpuManager().ApplyProfileOcAsync(resolved, isOnline);
                     TriggerProfileOsd(resolved);
 
-                    foreach (ToolStripItem sibling in powerMenu.DropDownItems)
-                    {
-                        if (sibling is ToolStripMenuItem mi)
-                            mi.Checked = (mi.Tag is PowerProfile p && p == resolved);
-                    }
+                    _syncPowerMenuState?.Invoke(false);
                 }
                 catch (Exception ex)
                 {
@@ -104,32 +122,64 @@ public partial class TrayApplication : ApplicationContext
             }
         }
 
-        // Performance and Turbo are refused by the firmware on battery (and below the
-        // charge floor): grey them out with a reason instead of letting clicks no-op.
-        powerMenu.DropDownOpening += (_, _) =>
+        void SyncPowerMenuState(bool refreshCapabilities)
         {
-            SyncPowerMenuCapabilities(AcerWmiManager.IsEcoModeSupported(), AcerWmiManager.IsTurboModeSupported());
-            bool overclockOk = AcerWmiManager.IsOverclockModeAvailable();
+            if (refreshCapabilities)
+            {
+                SyncPowerMenuCapabilities(AcerWmiManager.IsEcoModeSupported(), AcerWmiManager.IsTurboModeSupported());
+            }
+
+            bool ecoSupported = refreshCapabilities || AcerWmiManager.HasTestingProfileOverride
+                ? AcerWmiManager.IsEcoModeSupported()
+                : SettingsManager.GetInt("IsEcoSupported", 0) == 1;
             var (onAc, _) = AcerWmiManager.GetPowerState();
+            bool overclockOk = AcerWmiManager.IsOverclockModeAvailable();
+            bool ecoSlotActive = !onAc && ecoSupported;
+            var currentPower = (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+
             foreach (ToolStripItem entry in powerMenu.DropDownItems)
             {
                 if (entry is not ToolStripMenuItem mi || mi.Tag is not PowerProfile p) continue;
-                if (HardwareSafetyPolicy.RequiresAcGate(p))
+                if (HardwareSafetyPolicy.RequiresBatteryGate(p))
                 {
+                    mi.Available = ecoSlotActive;
+                    mi.Enabled = ecoSlotActive;
+                    mi.ToolTipText = ecoSlotActive
+                        ? string.Empty
+                        : "Eco mode is only available on battery.";
+                    mi.Checked = ecoSlotActive && (currentPower == PowerProfile.Eco || currentPower == PowerProfile.Quiet);
+                }
+                else if (p == PowerProfile.Quiet)
+                {
+                    mi.Available = !ecoSlotActive;
+                    mi.Enabled = !ecoSlotActive;
+                    mi.ToolTipText = string.Empty;
+                    mi.Checked = !ecoSlotActive && (currentPower == PowerProfile.Quiet || currentPower == PowerProfile.Eco);
+                }
+                else if (HardwareSafetyPolicy.RequiresAcGate(p))
+                {
+                    mi.Available = true;
                     mi.Enabled = overclockOk;
                     mi.ToolTipText = overclockOk
                         ? string.Empty
                         : $"Needs AC power. On AC, {HardwareSafetyPolicy.MinimumBatteryPercentForOverclock}% charge unless Expert Mode is on.";
+                    mi.Checked = (p == currentPower);
                 }
-                else if (HardwareSafetyPolicy.RequiresBatteryGate(p))
+                else
                 {
-                    mi.Enabled = !onAc;
-                    mi.ToolTipText = !onAc
-                        ? string.Empty
-                        : "Eco mode is only available on battery.";
+                    mi.Available = true;
+                    mi.Enabled = true;
+                    mi.ToolTipText = string.Empty;
+                    mi.Checked = (p == currentPower);
                 }
             }
-        };
+        }
+
+        _syncPowerMenuState = SyncPowerMenuState;
+
+        // Performance and Turbo are refused by the firmware on battery (and below the
+        // charge floor), while Eco and Quiet swap the battery-saver slot when Eco exists.
+        powerMenu.DropDownOpening += (_, _) => SyncPowerMenuState(refreshCapabilities: true);
 
         bool initialEco = AcerWmiManager.HasTestingProfileOverride
             ? AcerWmiManager.IsEcoModeSupported()
@@ -260,14 +310,7 @@ public partial class TrayApplication : ApplicationContext
 
         void SyncMenuCheckedStates()
         {
-            var currentPower = (PowerProfile)SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
-            foreach (ToolStripItem item in powerMenu.DropDownItems)
-            {
-                if (item is ToolStripMenuItem mi && mi.Tag is PowerProfile p)
-                {
-                    mi.Checked = (p == currentPower);
-                }
-            }
+            SyncPowerMenuState(refreshCapabilities: false);
 
             string fanModeStr = SettingsManager.Get("LastFanMode", "Auto");
             var currentFan = Enum.TryParse(fanModeStr, out FanProfile f) ? f : FanProfile.Auto;
@@ -285,7 +328,6 @@ public partial class TrayApplication : ApplicationContext
         UpdateFanMenuStatus();
         RebuildScenarioMenu();
         menu.Opening += (s, e) => { SyncMenuCheckedStates(); UpdateFanMenuStatus(); };
-        powerMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();
         fanMenu.DropDownOpening += (s, e) => SyncMenuCheckedStates();
 
         menu.Items.Add(new ToolStripSeparator());

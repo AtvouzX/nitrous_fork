@@ -210,7 +210,8 @@ public class DashboardAndTrayUiTests
                             vm.BatteryBadgeText.StartsWith("BATTERY") || vm.BatteryBadgeText.StartsWith("CHARGING"));
 
                 // Power Profile selection: exactly one button must be active
-                bool powerActive = window.BtnPowerQuiet.IsChecked == true ||
+                bool powerActive = window.BtnPowerEco.IsChecked == true ||
+                                   window.BtnPowerQuiet.IsChecked == true ||
                                    window.BtnPowerBal.IsChecked == true ||
                                    window.BtnPowerPerf.IsChecked == true ||
                                    window.BtnPowerTurbo.IsChecked == true;
@@ -2456,9 +2457,9 @@ public class DashboardAndTrayUiTests
     {
         int origVendor = SettingsManager.GetInt(VendorGpuOcDefaults.ToggleSettingKey, 0);
         int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
-        int origCore = SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", 0);
-        int origMem = SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", 0);
-        string origSrc = SettingsManager.GetString(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), "Stock");
+        int origCore = SettingsManager.Get($"GpuCore_{PowerProfile.Eco}", 0);
+        int origMem = SettingsManager.Get($"GpuMemory_{PowerProfile.Eco}", 0);
+        string origSrc = SettingsManager.GetString(VendorGpuOcDefaults.SourceKey(PowerProfile.Eco), "Stock");
         int origWhisper = SettingsManager.GetInt(NvidiaGpuManager.WhisperStateKey, -1);
 
         using var entered = new System.Threading.ManualResetEventSlim(false);
@@ -2473,9 +2474,9 @@ public class DashboardAndTrayUiTests
                 return 0;
             });
             SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, 0);
-            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Performance);
-            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", 0);
-            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", 0);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Eco);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Eco}", 0);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Eco}", 0);
 
             RunInSta(() =>
             {
@@ -2483,7 +2484,7 @@ public class DashboardAndTrayUiTests
                 vm.GpuCoreOffset = 75;
                 vm.GpuMemoryOffset = 150;
 
-                // Start async Reset (blocks inside background Whisper delegate)
+                // Start async Reset (Eco always triggers Whisper delegate regardless of AC/battery)
                 vm.ResetGpuClocksCommand.Execute(null);
                 Assert.True(entered.Wait(2000));
                 Assert.True(vm.IsGpuTuningBusyForTesting);
@@ -2493,8 +2494,8 @@ public class DashboardAndTrayUiTests
                 vm.GpuMemoryOffset = 250;
                 vm.ApplyGpuClocksCommand.Execute(null);
 
-                Assert.Equal(0, SettingsManager.Get($"GpuCore_{PowerProfile.Performance}", -1));
-                Assert.Equal(0, SettingsManager.Get($"GpuMemory_{PowerProfile.Performance}", -1));
+                Assert.Equal(0, SettingsManager.Get($"GpuCore_{PowerProfile.Eco}", -1));
+                Assert.Equal(0, SettingsManager.Get($"GpuMemory_{PowerProfile.Eco}", -1));
                 Assert.Equal("Clocks Reset to Stock", vm.GpuAlertTitle);
 
                 release.Set();
@@ -2513,11 +2514,128 @@ public class DashboardAndTrayUiTests
             NvidiaGpuManager.SetGpuAwakeForTesting(null);
             SettingsManager.Save(VendorGpuOcDefaults.ToggleSettingKey, origVendor);
             SettingsManager.Save("LastPowerMode", origPower);
-            SettingsManager.Save($"GpuCore_{PowerProfile.Performance}", origCore);
-            SettingsManager.Save($"GpuMemory_{PowerProfile.Performance}", origMem);
-            SettingsManager.Save(VendorGpuOcDefaults.SourceKey(PowerProfile.Performance), origSrc);
+            SettingsManager.Save($"GpuCore_{PowerProfile.Eco}", origCore);
+            SettingsManager.Save($"GpuMemory_{PowerProfile.Eco}", origMem);
+            SettingsManager.Save(VendorGpuOcDefaults.SourceKey(PowerProfile.Eco), origSrc);
             if (origWhisper < 0) SettingsManager.Delete(NvidiaGpuManager.WhisperStateKey);
             else SettingsManager.Save(NvidiaGpuManager.WhisperStateKey, origWhisper);
+        }
+    }
+
+    [Fact]
+    public void TrayApplication_PowerProfileSubmenu_SwapsEcoAndQuietBetweenAcAndBattery_WithSelectionRemap()
+    {
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origEco = SettingsManager.GetInt("IsEcoSupported", -1);
+        bool onAc = true;
+        try
+        {
+            AcerWmiManager.SetPowerStateReaderForTesting(() => (onAc, 100));
+            AcerWmiManager.SetSupportedProfilesForTesting(
+                [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance, PowerProfile.Eco]);
+            SettingsManager.Save("IsEcoSupported", 1);
+
+            RunInSta(() =>
+            {
+                using var tray = new TrayApplication();
+                var menu = tray.ContextMenu!;
+                var powerItem = menu.Items.OfType<ToolStripMenuItem>().First(i => i.Text == "Power Profile");
+                ToolStripMenuItem FindMode(PowerProfile mode) =>
+                    powerItem.DropDownItems.OfType<ToolStripMenuItem>().First(i => i.Tag is PowerProfile p && p == mode);
+
+                // AC + Eco supported + LastPowerMode=Eco -> Eco hidden/disabled, Quiet visible/enabled and remapped Checked
+                onAc = true;
+                SettingsManager.Save("LastPowerMode", (int)PowerProfile.Eco);
+                tray.RefreshPowerMenuForTesting(refreshCapabilities: true);
+                Assert.False(FindMode(PowerProfile.Eco).Available);
+                Assert.False(FindMode(PowerProfile.Eco).Enabled);
+                Assert.True(FindMode(PowerProfile.Quiet).Available);
+                Assert.True(FindMode(PowerProfile.Quiet).Enabled);
+                Assert.True(FindMode(PowerProfile.Quiet).Checked);
+                Assert.Equal(1, powerItem.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked));
+
+                // DC + Eco supported + LastPowerMode=Quiet -> Quiet hidden/disabled, Eco visible/enabled and remapped Checked
+                onAc = false;
+                SettingsManager.Save("LastPowerMode", (int)PowerProfile.Quiet);
+                tray.RefreshPowerMenuForTesting(refreshCapabilities: true);
+                Assert.True(FindMode(PowerProfile.Eco).Available);
+                Assert.True(FindMode(PowerProfile.Eco).Enabled);
+                Assert.True(FindMode(PowerProfile.Eco).Checked);
+                Assert.False(FindMode(PowerProfile.Quiet).Available);
+                Assert.False(FindMode(PowerProfile.Quiet).Enabled);
+                Assert.Equal(1, powerItem.DropDownItems.OfType<ToolStripMenuItem>().Count(i => i.Checked));
+
+                // DC + Eco unsupported -> Quiet stays visible/enabled
+                AcerWmiManager.SetSupportedProfilesForTesting(
+                    [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance]);
+                tray.RefreshPowerMenuForTesting(refreshCapabilities: true);
+                Assert.True(FindMode(PowerProfile.Quiet).Available);
+                Assert.True(FindMode(PowerProfile.Quiet).Enabled);
+            });
+        }
+        finally
+        {
+            AcerWmiManager.SetSupportedProfilesForTesting(null);
+            AcerWmiManager.SetPowerStateReaderForTesting(null);
+            SettingsManager.Save("LastPowerMode", origPower);
+            if (origEco < 0) SettingsManager.Delete("IsEcoSupported");
+            else SettingsManager.Save("IsEcoSupported", origEco);
+        }
+    }
+
+    [Fact]
+    public void TrayApplication_PowerProfileSubmenu_BlocksDisallowedEcoOnAc_AndQuietOnBatteryWhenEcoSupported()
+    {
+        Assert.False(TrayApplication.IsPowerProfileAllowedForPowerSource(PowerProfile.Eco, onAc: true, ecoSupported: true));
+        Assert.False(TrayApplication.IsPowerProfileAllowedForPowerSource(PowerProfile.Quiet, onAc: false, ecoSupported: true));
+        Assert.True(TrayApplication.IsPowerProfileAllowedForPowerSource(PowerProfile.Quiet, onAc: false, ecoSupported: false));
+        Assert.True(TrayApplication.IsPowerProfileAllowedForPowerSource(PowerProfile.Eco, onAc: false, ecoSupported: true));
+        Assert.True(TrayApplication.IsPowerProfileAllowedForPowerSource(PowerProfile.Quiet, onAc: true, ecoSupported: true));
+
+        int origPower = SettingsManager.Get("LastPowerMode", (int)PowerProfile.Performance);
+        int origEco = SettingsManager.GetInt("IsEcoSupported", -1);
+        bool onAc = true;
+        try
+        {
+            AcerWmiManager.SetPowerStateReaderForTesting(() => (onAc, 100));
+            AcerWmiManager.SetSupportedProfilesForTesting(
+                [PowerProfile.Quiet, PowerProfile.Balanced, PowerProfile.Performance, PowerProfile.Eco]);
+            SettingsManager.Save("IsEcoSupported", 1);
+            SettingsManager.Save("LastPowerMode", (int)PowerProfile.Balanced);
+
+            RunInSta(() =>
+            {
+                using var tray = new TrayApplication();
+                tray.LastOsdProfile = null;
+                var menu = tray.ContextMenu!;
+                var powerItem = menu.Items.OfType<ToolStripMenuItem>().First(i => i.Text == "Power Profile");
+                ToolStripMenuItem FindMode(PowerProfile mode) =>
+                    powerItem.DropDownItems.OfType<ToolStripMenuItem>().First(i => i.Tag is PowerProfile p && p == mode);
+
+                onAc = true;
+                tray.RefreshPowerMenuForTesting(refreshCapabilities: true);
+                var ecoItem = FindMode(PowerProfile.Eco);
+                Assert.False(ecoItem.Available);
+                Assert.False(ecoItem.Enabled);
+                ecoItem.PerformClick();
+                Assert.Null(tray.LastOsdProfile);
+
+                onAc = false;
+                tray.RefreshPowerMenuForTesting(refreshCapabilities: true);
+                var quietItem = FindMode(PowerProfile.Quiet);
+                Assert.False(quietItem.Available);
+                Assert.False(quietItem.Enabled);
+                quietItem.PerformClick();
+                Assert.Null(tray.LastOsdProfile);
+            });
+        }
+        finally
+        {
+            AcerWmiManager.SetSupportedProfilesForTesting(null);
+            AcerWmiManager.SetPowerStateReaderForTesting(null);
+            SettingsManager.Save("LastPowerMode", origPower);
+            if (origEco < 0) SettingsManager.Delete("IsEcoSupported");
+            else SettingsManager.Save("IsEcoSupported", origEco);
         }
     }
 }
